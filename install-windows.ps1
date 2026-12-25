@@ -3,6 +3,8 @@ param(
   [string]$InstallDir = "$env:LOCALAPPDATA\XboardSingboxAdapter"
 )
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") { throw "当前 Release 仅提供 Windows AMD64，暂不支持 Windows ARM64。" }
 $Repo = "vchan-ui/xboard-singbox-adapter"
 $Asset = "xboard-singbox-adapter-windows-amd64.zip"
 $Url = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download/$Asset" } else { if (-not $Version.StartsWith("v")) { $Version = "v$Version" }; "https://github.com/$Repo/releases/download/$Version/$Asset" }
