@@ -9,7 +9,8 @@ FROM golang:1.23-bookworm AS adapter-builder
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
-COPY main.go ./
+COPY main.go web.go ./
+COPY web ./web
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/xboard-adapter .
 
 FROM debian:bookworm-slim
