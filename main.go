@@ -241,7 +241,7 @@ func (a *Adapter) syncOnce() (retErr error) {
 		a.config = c
 		a.users = u.Users
 		log.Printf("sing-box config updated; users=%d", len(u.Users))
-	} else if a.child == nil {
+	} else if !a.isSingBoxRunning() {
 		if err := a.startSingBox(); err != nil {
 			return err
 		}
@@ -544,7 +544,7 @@ func (a *Adapter) startSingBox() error {
 		a.mu.Unlock()
 	}()
 	time.Sleep(700 * time.Millisecond)
-	if a.child == nil {
+	if !a.isSingBoxRunning() {
 		return errors.New("sing-box exited immediately after start; inspect its logs")
 	}
 	return nil
@@ -633,3 +633,9 @@ func (a *Adapter) saveState() error {
 
 // SHA-256 helper is isolated to keep configuration hashing deterministic.
 func sha256Sum(b []byte) [32]byte { return sha256.Sum256(b) }
+
+func (a *Adapter) isSingBoxRunning() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.child != nil
+}
