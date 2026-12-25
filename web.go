@@ -70,12 +70,12 @@ func startWeb(a *Adapter) error {
 		a.mu.Lock()
 		running := a.child != nil
 		status := map[string]any{
-			"version": "v0.3.0-dev", "running": running,
+			"version": "v0.3.0", "running": running, "manually_stopped": a.manualStopped,
 			"node_id": a.cfg.NodeID, "node_type": a.cfg.NodeType,
 			"panel": a.cfg.BaseURL, "listen_port": a.config.ServerPort,
 			"users": len(a.users), "poll_seconds": a.cfg.PollSeconds,
 			"stats_addr": a.cfg.StatsAddr, "last_sync": a.lastSync,
-			"last_error": redactSecrets(a.lastError), "web_addr": addr,
+			"last_error": redactSecrets(a.lastError), "web_addr": addr, "traffic_up": sumTraffic(a.state.Last, true), "traffic_down": sumTraffic(a.state.Last, false),
 		}
 		a.mu.Unlock()
 		writeJSON(w, status)
@@ -92,6 +92,33 @@ func startWeb(a *Adapter) error {
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true, "message": "配置同步完成"})
+	})
+	mux.HandleFunc("/api/start", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		a.syncMu.Lock()
+		defer a.syncMu.Unlock()
+		a.mu.Lock()
+		a.manualStopped = false
+		running := a.child != nil
+		a.mu.Unlock()
+		if !running { if err := a.startSingBox(); err != nil { a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock(); writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": redactSecrets(err.Error())}); return } }
+		writeJSON(w, map[string]any{"ok": true, "message": "sing-box 已启动"})
+	})
+	mux.HandleFunc("/api/stop", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		a.syncMu.Lock()
+		defer a.syncMu.Unlock()
+		a.mu.Lock()
+		a.manualStopped = true
+		child := a.child
+		a.mu.Unlock()
+		if child != nil && child.Process != nil {
+			if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) { writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": redactSecrets(err.Error())}); return }
+			deadline := time.Now().Add(3*time.Second)
+			for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50*time.Millisecond) }
+			if a.isSingBoxRunning() { writeJSONStatus(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": "timed out waiting for sing-box to exit"}); return }
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": "sing-box 已停止；配置同步仍会继续"})
 	})
 	mux.HandleFunc("/api/restart", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
@@ -151,4 +178,10 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func sumTraffic(last map[string]Counters, upload bool) int64 {
+	var total int64
+	for _, c := range last { if upload { total += c.Up } else { total += c.Down } }
+	return total
 }
