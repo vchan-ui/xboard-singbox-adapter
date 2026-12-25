@@ -56,8 +56,9 @@ if (-not (Test-Path $EnvFile)) {
   [IO.File]::WriteAllLines($EnvFile, $Lines, [Text.UTF8Encoding]::new($false))
   $Token = $null
   $Lines = $null
-  # Restrict the plaintext .env file to the current user and SYSTEM.
-  & icacls $EnvFile /inheritance:r /grant:r "$($env:USERNAME):(R,W)" "SYSTEM:(F)" | Out-Null
+  # Restrict the plaintext .env file to the current Windows identity and SYSTEM.
+  $Identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  & icacls $EnvFile /inheritance:r /grant:r "$($Identity):(R,W)" "SYSTEM:(F)" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "无法设置 .env 文件权限" }
 } else {
   Write-Host "发现现有 .env，保留原配置，不覆盖。" -ForegroundColor Yellow
