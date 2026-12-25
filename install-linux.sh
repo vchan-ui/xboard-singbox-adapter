@@ -76,6 +76,7 @@ Type=simple
 User=adapter
 Group=adapter
 WorkingDirectory=$INSTALL_DIR
+EnvironmentFile=$INSTALL_DIR/.env
 ExecStart=$INSTALL_DIR/xboard-adapter
 Restart=on-failure
 RestartSec=5
