@@ -88,6 +88,9 @@ type Adapter struct {
 	lastPush       time.Time
 	state          State
 	child          *exec.Cmd
+	syncMu         sync.Mutex
+	lastSync       time.Time
+	lastError      string
 }
 
 func env(k, def string) string {
@@ -120,6 +123,7 @@ func supportedNodeType(t string) bool {
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	log.SetOutput(io.MultiWriter(os.Stdout, dashboardLogs))
 	cfg, err := loadSettings()
 	if err != nil {
 		log.Fatal(err)
@@ -127,6 +131,9 @@ func main() {
 	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
 	_ = a.loadState()
 	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	if err := startWeb(a); err != nil {
+		log.Fatalf("start Web UI: %v", err)
+	}
 	if err := a.loop(); err != nil {
 		log.Fatal(err)
 	}
@@ -202,7 +209,14 @@ func (a *Adapter) loop() error {
 	}
 	return nil
 }
-func (a *Adapter) syncOnce() error {
+func (a *Adapter) syncOnce() (retErr error) {
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		if retErr != nil { a.lastError = retErr.Error() } else { a.lastError = ""; a.lastSync = time.Now() }
+		a.mu.Unlock()
+	}()
 	var c ConfigResponse
 	if err := a.api.get("config", &c); err != nil {
 		return err
@@ -224,10 +238,12 @@ func (a *Adapter) syncOnce() error {
 			return err
 		}
 		a.lastConfigHash = hash
+		a.mu.Lock()
 		a.config = c
 		a.users = u.Users
+		a.mu.Unlock()
 		log.Printf("sing-box config updated; users=%d", len(u.Users))
-	} else if a.child == nil {
+	} else if !a.isSingBoxRunning() {
 		if err := a.startSingBox(); err != nil {
 			return err
 		}
@@ -499,10 +515,14 @@ func (a *Adapter) installConfig(data []byte) error {
 	if err := os.Rename(tmp, a.cfg.ConfigPath); err != nil {
 		return err
 	}
-	if a.child != nil && a.child.Process != nil {
-		_ = a.child.Process.Kill()
-		_, _ = a.child.Process.Wait()
-		a.child = nil
+	a.mu.Lock()
+	child := a.child
+	a.mu.Unlock()
+	if child != nil && child.Process != nil {
+		if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) { return err }
+		deadline := time.Now().Add(3 * time.Second)
+		for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50 * time.Millisecond) }
+		if a.isSingBoxRunning() { return errors.New("timed out waiting for previous sing-box process to exit") }
 	}
 	return a.startSingBox()
 }
@@ -513,18 +533,20 @@ func (a *Adapter) startSingBox() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start sing-box: %w", err)
 	}
+	a.mu.Lock()
 	a.child = cmd
+	a.mu.Unlock()
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
 			log.Printf("sing-box exited: %v", err)
 		}
-		if a.child == cmd {
-			a.child = nil
-		}
+		a.mu.Lock()
+		if a.child == cmd { a.child = nil }
+		a.mu.Unlock()
 	}()
 	time.Sleep(700 * time.Millisecond)
-	if a.child == nil {
+	if !a.isSingBoxRunning() {
 		return errors.New("sing-box exited immediately after start; inspect its logs")
 	}
 	return nil
@@ -613,3 +635,9 @@ func (a *Adapter) saveState() error {
 
 // SHA-256 helper is isolated to keep configuration hashing deterministic.
 func sha256Sum(b []byte) [32]byte { return sha256.Sum256(b) }
+
+func (a *Adapter) isSingBoxRunning() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.child != nil
+}

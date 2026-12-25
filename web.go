@@ -1,0 +1,154 @@
+package main
+
+import (
+	"embed"
+	"io/fs"
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web/index.html
+var webAssets embed.FS
+
+type logRing struct {
+	mu sync.Mutex
+	lines []string
+}
+func redactSecrets(value string) string {
+	if token := os.Getenv("XBOARD_SERVER_TOKEN"); token != "" { value = strings.ReplaceAll(value, token, "[REDACTED]") }
+	return value
+}
+
+func (r *logRing) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		if line == "" { continue }
+		line = redactSecrets(line)
+		r.lines = append(r.lines, line)
+		if len(r.lines) > 300 { r.lines = r.lines[len(r.lines)-300:] }
+	}
+	return len(p), nil
+}
+func (r *logRing) tail(n int) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n > len(r.lines) { n = len(r.lines) }
+	out := append([]string(nil), r.lines[len(r.lines)-n:]...)
+	return out
+}
+var dashboardLogs = &logRing{}
+
+func startWeb(a *Adapter) error {
+	addr := strings.TrimSpace(env("WEB_ADDR", "127.0.0.1:9090"))
+	user, pass := os.Getenv("WEB_USERNAME"), os.Getenv("WEB_PASSWORD")
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil { return err }
+	ip := net.ParseIP(host)
+	isLoopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	if !isLoopback && (strings.TrimSpace(user) == "" || strings.TrimSpace(pass) == "") {
+		return errors.New("WEB_USERNAME and WEB_PASSWORD are required when WEB_ADDR is not loopback")
+	}
+
+	webFS, err := fs.Sub(webAssets, "web")
+	if err != nil { return err }
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" { http.NotFound(w, r); return }
+		http.FileServer(http.FS(webFS)).ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		a.mu.Lock()
+		running := a.child != nil
+		status := map[string]any{
+			"version": "v0.3.0-dev", "running": running,
+			"node_id": a.cfg.NodeID, "node_type": a.cfg.NodeType,
+			"panel": a.cfg.BaseURL, "listen_port": a.config.ServerPort,
+			"users": len(a.users), "poll_seconds": a.cfg.PollSeconds,
+			"stats_addr": a.cfg.StatsAddr, "last_sync": a.lastSync,
+			"last_error": redactSecrets(a.lastError), "web_addr": addr,
+		}
+		a.mu.Unlock()
+		writeJSON(w, status)
+	})
+	mux.HandleFunc("/api/logs", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		writeJSON(w, map[string]any{"lines": dashboardLogs.tail(150)})
+	})
+	mux.HandleFunc("/api/sync", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		if err := a.syncOnce(); err != nil {
+			a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock()
+			writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "error": redactSecrets(err.Error())})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": "配置同步完成"})
+	})
+	mux.HandleFunc("/api/restart", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		a.syncMu.Lock()
+		defer a.syncMu.Unlock()
+		a.mu.Lock()
+		child := a.child
+		a.mu.Unlock()
+		if child != nil && child.Process != nil {
+			if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()}); return
+			}
+			deadline := time.Now().Add(3*time.Second)
+			for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50*time.Millisecond) }
+			if a.isSingBoxRunning() { writeJSONStatus(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": "timed out waiting for sing-box to exit"}); return }
+		}
+		if err := a.startSingBox(); err != nil {
+			a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock()
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()}); return
+		}
+		writeJSON(w, map[string]any{"ok": true, "message": "sing-box 已重启"})
+	})
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method == http.MethodPost && r.Header.Get("Origin") != "" {
+			origin, err := url.Parse(r.Header.Get("Origin"))
+			if err != nil || origin.Host != r.Host {
+				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+				return
+			}
+		}
+		if user != "" || pass != "" {
+			u, p, ok := r.BasicAuth()
+			if !ok || u != user || p != pass {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Xboard Adapter"`)
+				http.Error(w, "authentication required", http.StatusUnauthorized)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+	server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5*time.Second}
+	log.Printf("Web UI listening on http://%s", addr)
+	go func() {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("Web UI stopped: %v", err)
+		}
+	}()
+	return nil
+}
+func writeJSON(w http.ResponseWriter, v any) { writeJSONStatus(w, http.StatusOK, v) }
+func writeJSONStatus(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
