@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -165,10 +166,12 @@ func startWeb(a *Adapter) error {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5*time.Second}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil { return fmt.Errorf("listen for Web UI on %s: %w", addr, err) }
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5*time.Second}
 	log.Printf("Web UI listening on http://%s", addr)
 	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Printf("Web UI stopped: %v", err)
 		}
 	}()
