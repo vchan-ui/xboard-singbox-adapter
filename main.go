@@ -238,8 +238,10 @@ func (a *Adapter) syncOnce() (retErr error) {
 			return err
 		}
 		a.lastConfigHash = hash
+		a.mu.Lock()
 		a.config = c
 		a.users = u.Users
+		a.mu.Unlock()
 		log.Printf("sing-box config updated; users=%d", len(u.Users))
 	} else if !a.isSingBoxRunning() {
 		if err := a.startSingBox(); err != nil {
