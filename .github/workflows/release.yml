@@ -45,8 +45,11 @@ jobs:
           go-version: "1.23.x"
           cache: true
 
-      - name: Download adapter dependencies
-        run: go mod download
+      - name: Resolve and verify Go dependencies
+        run: |
+          go mod tidy
+          go mod download
+          go test ./...
 
       - name: Compile adapter
         env:
