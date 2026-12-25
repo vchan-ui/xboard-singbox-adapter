@@ -100,6 +100,24 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  validate-windows-installer:
+    name: Validate Windows installer script
+    runs-on: windows-latest
+    steps:
+      - name: Checkout adapter
+        uses: actions/checkout@v4
+      - name: Parse PowerShell installer
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "install-windows.ps1"), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List
+            exit 1
+          }
+          Write-Host "install-windows.ps1 syntax OK"
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
