@@ -1,11 +1,11 @@
 param(
-  [string]$Version = "v0.4.0",
+  [string]$Version = "latest",
   [string]$InstallDir = "$env:LOCALAPPDATA\XboardSingboxAdapter"
 )
 $ErrorActionPreference = "Stop"
 $Repo = "vchan-ui/xboard-singbox-adapter"
 $Asset = "xboard-singbox-adapter-windows-amd64.zip"
-$Url = "https://github.com/$Repo/releases/download/$Version/$Asset"
+$Url = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download/$Asset" } else { if (-not $Version.StartsWith("v")) { $Version = "v$Version" }; "https://github.com/$Repo/releases/download/$Version/$Asset" }
 
 Write-Host "Xboard sing-box Adapter $Version - Windows x64 安装程序" -ForegroundColor Cyan
 if (-not [Environment]::Is64BitOperatingSystem) { throw "仅支持 Windows 64 位系统" }
@@ -70,8 +70,8 @@ start "Xboard Adapter" /min "$InstallDir\xboard-adapter.exe"
 "@ | Set-Content -Path $StartScript -Encoding ASCII
 @"
 @echo off
+powershell.exe -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9090/api/stop -TimeoutSec 5 | Out-Null } catch {}"
 taskkill /IM xboard-adapter.exe /T /F
-taskkill /IM sing-box.exe /T /F
 "@ | Set-Content -Path $StopScript -Encoding ASCII
 Start-Process -FilePath (Join-Path $InstallDir "xboard-adapter.exe") -WorkingDirectory $InstallDir
 Write-Host "安装完成。Web UI: http://127.0.0.1:9090" -ForegroundColor Green
