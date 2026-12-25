@@ -320,9 +320,9 @@ docker compose logs --tail=300
 **免责声明：** 本项目是 Cedar/Xboard 与 sing-box 的实验性集成适配代码。不同 Xboard fork 的 UniProxy 响应字段可能存在差异，部署者必须在自己的测试环境完成兼容性、安全性和流量统计验证。
 
 
-## 14. Windows / Linux 原生一键部署（v0.4.0）
+## 14. Windows / Linux 原生一键部署（后续 Release）
 
-除现有 Docker Compose 方案外，Release 压缩包现提供原生运行方式：Windows x64 使用 PowerShell 安装脚本；Linux amd64 / arm64 使用 systemd 安装脚本。原生方式不需要目标机器安装 Go 或 Docker，压缩包内包含 Adapter 和带 V2Ray API 统计支持的 sing-box。
+除现有 Docker Compose 方案外，仓库新增原生部署路径：Windows x64 使用 PowerShell 安装脚本；Linux amd64 / arm64 使用 systemd 安装脚本。原生方式不需要目标机器安装 Go 或 Docker。v0.4.0 已发布的压缩包不含这些新增脚本；脚本和打包清单合并后，需由后续 Release（计划 v0.5.0）重新生成完整安装包。
 
 ### Windows 10 / 11 x64
 
