@@ -582,8 +582,13 @@ func (a *Adapter) collectAndPush() error {
 		}
 		byUUID[parts[1]] = c
 	}
+	a.mu.Lock()
+	users := append([]User(nil), a.users...)
+	previous := State{Last: make(map[string]Counters, len(a.state.Last))}
+	for k, v := range a.state.Last { previous.Last[k] = v }
+	a.mu.Unlock()
 	ids := map[string]int64{}
-	for _, u := range a.users {
+	for _, u := range users {
 		ids[u.UUID] = u.ID
 	}
 	payload := map[string][2]int64{}
@@ -592,7 +597,7 @@ func (a *Adapter) collectAndPush() error {
 		if _, ok := ids[uuid]; !ok {
 			continue
 		}
-		prev := a.state.Last[uuid]
+		prev := previous.Last[uuid]
 		up := cur.Up - prev.Up
 		down := cur.Down - prev.Down
 		if up < 0 {
@@ -611,8 +616,11 @@ func (a *Adapter) collectAndPush() error {
 			return err
 		}
 	}
+	a.mu.Lock()
 	a.state = next
-	return a.saveState()
+	err = a.saveState()
+	a.mu.Unlock()
+	return err
 }
 func (a *Adapter) loadState() error {
 	b, e := os.ReadFile(a.cfg.StatePath)
