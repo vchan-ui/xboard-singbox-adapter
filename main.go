@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +62,13 @@ type ConfigResponse struct {
 	DownMbps        int            `json:"down_mbps"`
 	Obfs            string         `json:"obfs"`
 	ObfsPassword    string         `json:"obfs-password"`
+	Cipher          string         `json:"cipher"`
+	Plugin          string         `json:"plugin"`
+	PluginOpt       string         `json:"plugin_opts"`
+	ServerKey       string         `json:"server_key"`
+	CongestionControl string       `json:"congestion_control"`
+	PaddingScheme   json.RawMessage `json:"padding_scheme"`
+	ListenIP        string         `json:"listen_ip"`
 }
 type State struct {
 	Last map[string]Counters `json:"last"`
@@ -96,11 +104,20 @@ func loadSettings() (Settings, error) {
 	if s.BaseURL == "" || s.Token == "" || s.NodeID == "" {
 		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required")
 	}
-	if s.NodeType != "vless" && s.NodeType != "trojan" && s.NodeType != "hysteria" {
-		return s, fmt.Errorf("NODE_TYPE must be vless, trojan, or hysteria (Xboard's Hysteria2 type is hysteria)")
+	if !supportedNodeType(s.NodeType) {
+		return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
 	}
 	return s, nil
 }
+func supportedNodeType(t string) bool {
+	switch t {
+	case "vless", "trojan", "hysteria", "socks", "shadowsocks", "vmess", "tuic", "anytls":
+		return true
+	default:
+		return false
+	}
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	cfg, err := loadSettings()
@@ -234,20 +251,66 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 		}
 		userStats = append(userStats, u.UUID)
 		idByUUID[u.UUID] = u.ID
-		switch a.cfg.NodeType {
-		case "vless":
+			switch a.cfg.NodeType {
+		case "vless", "vmess":
 			x := map[string]any{"name": u.UUID, "uuid": u.UUID}
-			if c.Flow != "" {
+			if a.cfg.NodeType == "vless" && c.Flow != "" {
 				x["flow"] = c.Flow
 			}
 			inboundUsers = append(inboundUsers, x)
-		case "trojan", "hysteria":
+		case "trojan", "hysteria", "anytls":
 			inboundUsers = append(inboundUsers, map[string]any{"name": u.UUID, "password": u.UUID})
+		case "tuic":
+			inboundUsers = append(inboundUsers, map[string]any{"name": u.UUID, "uuid": u.UUID, "password": u.UUID})
+		case "socks":
+			inboundUsers = append(inboundUsers, map[string]any{"username": u.UUID, "password": u.UUID})
+		case "shadowsocks":
+			password, err := shadowsocksUserPassword(c, u.UUID)
+			if err != nil {
+				return nil, err
+			}
+			inboundUsers = append(inboundUsers, map[string]any{"name": u.UUID, "password": password})
 		}
 	}
-	in := map[string]any{"type": a.cfg.NodeType, "tag": "node-in", "listen": "::", "listen_port": c.ServerPort, "users": inboundUsers}
+	in := map[string]any{"type": a.cfg.NodeType, "tag": "node-in", "listen": first(c.ListenIP, "::"), "listen_port": c.ServerPort, "users": inboundUsers}
 	if c.ServerPort < 1 {
 		return nil, errors.New("Xboard config missing server_port")
+	}
+	if a.cfg.NodeType == "shadowsocks" {
+		if c.Cipher == "" {
+			return nil, errors.New("Cedar shadowsocks config missing cipher")
+		}
+		if c.Plugin != "" {
+			return nil, fmt.Errorf("Cedar Shadowsocks plugin %q is not supported by sing-box inbound; disable the server-side plugin or use a compatible backend", c.Plugin)
+		}
+		in["method"] = c.Cipher
+		if strings.HasPrefix(c.Cipher, "2022-blake3-") {
+			if c.ServerKey == "" {
+				return nil, fmt.Errorf("Cedar did not return server_key for Shadowsocks 2022 cipher %q; check Cedar server config generation", c.Cipher)
+			}
+			in["password"] = c.ServerKey
+		} else if len(users) > 0 {
+			// sing-box requires a top-level password even when named users are configured.
+			// Keep it aligned with the first Cedar user; per-user accounting uses users[].name.
+			in["password"] = users[0].UUID
+		} else {
+			return nil, errors.New("Cedar returned no users for Shadowsocks; cannot supply required password")
+		}
+	}
+	if a.cfg.NodeType == "tuic" {
+		in["congestion_control"] = first(c.CongestionControl, "cubic")
+		in["auth_timeout"] = "3s"
+		in["zero_rtt_handshake"] = false
+		in["heartbeat"] = "3s"
+	}
+	if a.cfg.NodeType == "anytls" {
+		padding, err := stringArray(c.PaddingScheme)
+		if err != nil {
+			return nil, fmt.Errorf("invalid Cedar AnyTLS padding_scheme: %w", err)
+		}
+		if len(padding) > 0 {
+			in["padding_scheme"] = padding
+		}
 	}
 	if c.Network != "" && c.Network != "tcp" {
 		tr, err := transport(c.Network, c.NetworkSettings)
@@ -272,6 +335,17 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 		}
 	} else if a.cfg.NodeType == "trojan" {
 		in["tls"] = tlsConfig(first(c.ServerName, c.Host), a.cfg.CertFile, a.cfg.KeyFile)
+	} else if a.cfg.NodeType == "tuic" || a.cfg.NodeType == "anytls" {
+		serverName := first(c.ServerName, mapString(c.TLSSettings, "server_name"))
+		if serverName == "" {
+			return nil, fmt.Errorf("%s requires tls_settings.server_name", a.cfg.NodeType)
+		}
+		in["tls"] = tlsConfig(serverName, a.cfg.CertFile, a.cfg.KeyFile)
+	} else if a.cfg.NodeType == "socks" {
+		// Cedar SOCKS subscription credentials are UUID:UUID. sing-box SOCKS
+		// inbound has no TLS field; the protocol is served as SOCKS5 with auth.
+	} else if a.cfg.NodeType == "shadowsocks" {
+		// Shadowsocks TLS is not part of the sing-box inbound protocol.
 	} else {
 		switch c.TLS {
 		case 0:
@@ -341,6 +415,43 @@ func transport(network string, settings map[string]any) (map[string]any, error) 
 		return nil, fmt.Errorf("transport %q is not implemented in this first adapter build", network)
 	}
 }
+func shadowsocksUserPassword(c ConfigResponse, uuid string) (string, error) {
+	if !strings.HasPrefix(c.Cipher, "2022-blake3-") {
+		return uuid, nil
+	}
+	keyLen := 0
+	switch c.Cipher {
+	case "2022-blake3-aes-128-gcm":
+		keyLen = 16
+	case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+		keyLen = 32
+	default:
+		return "", fmt.Errorf("unsupported Shadowsocks 2022 cipher %q", c.Cipher)
+	}
+	if len(uuid) < keyLen {
+		return "", fmt.Errorf("UUID length %d is shorter than required Shadowsocks 2022 user key length %d", len(uuid), keyLen)
+	}
+	return base64.StdEncoding.EncodeToString([]byte(uuid[:keyLen])), nil
+}
+
+func stringArray(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var values []string
+	if err := json.Unmarshal(raw, &values); err == nil {
+		return values, nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		if strings.TrimSpace(value) == "" {
+			return nil, nil
+		}
+		return strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n"), nil
+	}
+	return nil, fmt.Errorf("expected a string or an array of strings")
+}
+
 func tlsConfig(serverName, cert, key string) map[string]any {
 	return map[string]any{"enabled": true, "server_name": serverName, "certificate_path": cert, "key_path": key}
 }
