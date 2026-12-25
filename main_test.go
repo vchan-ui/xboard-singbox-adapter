@@ -1,0 +1,136 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"testing"
+)
+
+func testInbound(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatalf("decode generated config: %v", err)
+	}
+	inbounds, ok := root["inbounds"].([]any)
+	if !ok || len(inbounds) != 1 {
+		t.Fatalf("expected one inbound, got %#v", root["inbounds"])
+	}
+	in, ok := inbounds[0].(map[string]any)
+	if !ok {
+		t.Fatalf("inbound has unexpected type: %T", inbounds[0])
+	}
+	return in
+}
+
+func buildForTest(t *testing.T, nodeType string, c ConfigResponse, users []User) map[string]any {
+	t.Helper()
+	a := &Adapter{cfg: Settings{NodeType: nodeType, StatsAddr: "127.0.0.1:10085", CertFile: "/cert/fullchain.pem", KeyFile: "/cert/privkey.pem"}}
+	raw, err := a.buildConfig(c, users)
+	if err != nil {
+		t.Fatalf("buildConfig(%s): %v", nodeType, err)
+	}
+	return testInbound(t, raw)
+}
+
+func TestSupportedNodeTypes(t *testing.T) {
+	for _, typ := range []string{"vless", "trojan", "hysteria", "socks", "shadowsocks", "vmess", "tuic", "anytls"} {
+		if !supportedNodeType(typ) {
+			t.Errorf("%s should be supported", typ)
+		}
+	}
+	if supportedNodeType("http") {
+		t.Fatal("http must not be enabled by this adapter")
+	}
+}
+
+func TestBuildSOCKS5Inbound(t *testing.T) {
+	in := buildForTest(t, "socks", ConfigResponse{ServerPort: 1080}, []User{{ID: 1, UUID: "user-uuid"}})
+	if in["type"] != "socks" {
+		t.Fatalf("unexpected inbound type: %v", in["type"])
+	}
+	users := in["users"].([]any)
+	u := users[0].(map[string]any)
+	if u["username"] != "user-uuid" || u["password"] != "user-uuid" {
+		t.Fatalf("unexpected SOCKS5 credentials: %#v", u)
+	}
+}
+
+func TestBuildShadowsocks2022Inbound(t *testing.T) {
+	const uuid = "12345678-1234-1234-1234-123456789012"
+	serverKey := "server-key-base64"
+	in := buildForTest(t, "shadowsocks", ConfigResponse{
+		ServerPort: 8388, Cipher: "2022-blake3-aes-128-gcm", ServerKey: serverKey,
+	}, []User{{ID: 1, UUID: uuid}})
+	if in["method"] != "2022-blake3-aes-128-gcm" || in["password"] != serverKey {
+		t.Fatalf("unexpected Shadowsocks server credentials: %#v", in)
+	}
+	user := in["users"].([]any)[0].(map[string]any)
+	want := base64.StdEncoding.EncodeToString([]byte(uuid[:16]))
+	if user["name"] != uuid || user["password"] != want {
+		t.Fatalf("unexpected Shadowsocks 2022 user: got %#v, want password %q", user, want)
+	}
+}
+
+func TestBuildShadowsocksLegacyInbound(t *testing.T) {
+	in := buildForTest(t, "shadowsocks", ConfigResponse{
+		ServerPort: 8388, Cipher: "aes-128-gcm",
+	}, []User{{ID: 1, UUID: "user-uuid"}})
+	if in["method"] != "aes-128-gcm" || in["password"] != "user-uuid" {
+		t.Fatalf("unexpected legacy Shadowsocks fields: %#v", in)
+	}
+	user := in["users"].([]any)[0].(map[string]any)
+	if user["password"] != "user-uuid" {
+		t.Fatalf("unexpected legacy Shadowsocks user: %#v", user)
+	}
+}
+
+func TestBuildVMessInbound(t *testing.T) {
+	in := buildForTest(t, "vmess", ConfigResponse{ServerPort: 443, TLS: 1, TLSSettings: map[string]any{"server_name": "vmess.example.test"}}, []User{{ID: 1, UUID: "user-uuid"}})
+	if in["type"] != "vmess" || in["tls"] == nil {
+		t.Fatalf("unexpected VMess inbound: %#v", in)
+	}
+	user := in["users"].([]any)[0].(map[string]any)
+	if user["uuid"] != "user-uuid" {
+		t.Fatalf("unexpected VMess user: %#v", user)
+	}
+}
+
+func TestBuildTUICInbound(t *testing.T) {
+	in := buildForTest(t, "tuic", ConfigResponse{
+		ServerPort: 443, ServerName: "tuic.example.test", CongestionControl: "bbr",
+	}, []User{{ID: 1, UUID: "user-uuid"}})
+	if in["type"] != "tuic" || in["congestion_control"] != "bbr" || in["tls"] == nil {
+		t.Fatalf("unexpected TUIC inbound: %#v", in)
+	}
+	user := in["users"].([]any)[0].(map[string]any)
+	if user["uuid"] != "user-uuid" || user["password"] != "user-uuid" {
+		t.Fatalf("unexpected TUIC user: %#v", user)
+	}
+}
+
+func TestBuildAnyTLSInbound(t *testing.T) {
+	in := buildForTest(t, "anytls", ConfigResponse{
+		ServerPort: 443, ServerName: "anytls.example.test",
+		PaddingScheme: json.RawMessage(`["stop=8","0=30-30"]`),
+	}, []User{{ID: 1, UUID: "user-uuid"}})
+	if in["type"] != "anytls" || in["tls"] == nil {
+		t.Fatalf("unexpected AnyTLS inbound: %#v", in)
+	}
+	padding := in["padding_scheme"].([]any)
+	if len(padding) != 2 || padding[0] != "stop=8" {
+		t.Fatalf("unexpected AnyTLS padding: %#v", padding)
+	}
+	user := in["users"].([]any)[0].(map[string]any)
+	if user["password"] != "user-uuid" {
+		t.Fatalf("unexpected AnyTLS user: %#v", user)
+	}
+}
+
+func TestBuildSOCKSRejectsTLS(t *testing.T) {
+	a := &Adapter{cfg: Settings{NodeType: "socks"}}
+	_, err := a.buildConfig(ConfigResponse{ServerPort: 1080, TLS: 1}, []User{{UUID: "user-uuid"}})
+	if err == nil {
+		t.Fatal("expected SOCKS TLS configuration to be rejected")
+	}
+}
