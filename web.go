@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"io/fs"
 	"encoding/json"
 	"errors"
 	"log"
@@ -50,10 +51,12 @@ func startWeb(a *Adapter) error {
 		return errors.New("WEB_USERNAME and WEB_PASSWORD are required when WEB_ADDR is not loopback")
 	}
 
+	webFS, err := fs.Sub(webAssets, "web")
+	if err != nil { return err }
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" { http.NotFound(w, r); return }
-		http.FileServer(http.FS(webAssets)).ServeHTTP(w, r)
+		http.FileServer(http.FS(webFS)).ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
