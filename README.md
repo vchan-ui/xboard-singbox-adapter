@@ -2,10 +2,10 @@
 
 Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
-> **开发版本：v0.3.0（Web UI 开发中；仍为实验 / 联调版本）**  
+> **当前版本：v0.3.0（含 Web UI；实验 / 联调版本）**  
 > 本版本已完成代码构建和自动化配置生成测试，但尚未完成所有协议的真实节点握手、用户流量归属、限速 / 设备限制、节点状态上报及长期重启恢复验证。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
-- 当前稳定发布版：v0.2.1（CLI）；v0.3.0 Web UI 尚未发布正式 Release。
+- v0.3.0 保留 CLI 启动方式，并新增嵌入式 Web 管理界面。
 - 支持节点类型：VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
 - 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。
 - v0.3.0 增加嵌入式 Web 管理界面；CLI 启动方式保持不变，页面与 API 由同一个可执行文件提供。
