@@ -100,6 +100,7 @@ func startWeb(a *Adapter) error {
 			}
 			deadline := time.Now().Add(3*time.Second)
 			for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50*time.Millisecond) }
+			if a.isSingBoxRunning() { writeJSONStatus(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": "timed out waiting for sing-box to exit"}); return }
 		}
 		if err := a.startSingBox(); err != nil {
 			a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock()
@@ -109,6 +110,10 @@ func startWeb(a *Adapter) error {
 	})
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
 		if r.Method == http.MethodPost && r.Header.Get("Origin") != "" {
 			origin, err := url.Parse(r.Header.Get("Origin"))
 			if err != nil || origin.Host != r.Host {
