@@ -7,7 +7,8 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 - 当前稳定发布版：v0.2.1（CLI）；v0.3.0 Web UI 尚未发布正式 Release。
 - 支持节点类型：VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
-- 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。\n- v0.3.0 增加嵌入式 Web 管理界面；CLI 启动方式保持不变，页面与 API 由同一个可执行文件提供。
+- 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。
+- v0.3.0 增加嵌入式 Web 管理界面；CLI 启动方式保持不变，页面与 API 由同一个可执行文件提供。
 
 ## 1. 功能范围
 
@@ -184,7 +185,10 @@ docker compose logs -f --tail=200
 | `SINGBOX_BIN` | sing-box 可执行文件路径 |
 | `SINGBOX_CONFIG_PATH` | sing-box 配置文件路径 |
 | `SINGBOX_STATS_ADDR` | V2Ray Stats API 地址，默认 `127.0.0.1:10085` |
-| `STATE_PATH` | 本地流量统计快照路径 |\n| `WEB_ADDR` | Web UI 监听地址，默认 `127.0.0.1:9090` |\n| `WEB_USERNAME` | Web UI Basic Auth 用户名；远程监听时必填 |\n| `WEB_PASSWORD` | Web UI Basic Auth 密码；远程监听时必填，建议使用长随机密码 |
+| `STATE_PATH` | 本地流量统计快照路径 |
+| `WEB_ADDR` | Web UI 监听地址，默认 `127.0.0.1:9090` |
+| `WEB_USERNAME` | Web UI Basic Auth 用户名；远程监听时必填 |
+| `WEB_PASSWORD` | Web UI Basic Auth 密码；远程监听时必填，建议使用长随机密码 |
 | `TLS_CERT_FILE` | 容器内 TLS 证书路径 |
 | `TLS_KEY_FILE` | 容器内 TLS 私钥路径 |
 
@@ -195,7 +199,27 @@ cd /opt/xboard-singbox-adapter
 docker compose up -d --build
 ```
 
-## 7. Web UI 管理界面（v0.3.0）\n\n启动 Adapter 后，浏览器管理界面默认地址为 `http://127.0.0.1:9090`。在 Docker Compose 的 `network_mode: host` 模式下，页面由宿主机网络直接提供。远程管理建议通过 SSH 隧道访问：\n\n```bash\nssh -L 9090:127.0.0.1:9090 user@YOUR_VPS\n```\n\n然后在本地浏览器打开 `http://127.0.0.1:9090`。\n\n如确需监听远程网卡，必须设置用户名和强密码，例如：\n\n```dotenv\nWEB_ADDR=0.0.0.0:9090\nWEB_USERNAME=admin\nWEB_PASSWORD=请替换为足够长的随机密码\n```\n\n同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供状态查看、最近日志、手动配置同步和 sing-box 重启；它不替代 Xboard 面板，也不会显示尚未实现的设备在线数、节点负载或用户实时带宽。\n\n## 8. 更新、重启与卸载
+## 7. Web UI 管理界面（v0.3.0）
+
+启动 Adapter 后，浏览器管理界面默认地址为 `http://127.0.0.1:9090`。在 Docker Compose 的 `network_mode: host` 模式下，页面由宿主机网络直接提供。远程管理建议通过 SSH 隧道访问：
+
+```bash
+ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
+```
+
+然后在本地浏览器打开 `http://127.0.0.1:9090`。
+
+如确需监听远程网卡，必须设置用户名和强密码，例如：
+
+```dotenv
+WEB_ADDR=0.0.0.0:9090
+WEB_USERNAME=admin
+WEB_PASSWORD=请替换为足够长的随机密码
+```
+
+同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供状态查看、最近日志、手动配置同步和 sing-box 重启；它不替代 Xboard 面板，也不会显示尚未实现的设备在线数、节点负载或用户实时带宽。
+
+## 8. 更新、重启与卸载
 
 查看日志：
 
