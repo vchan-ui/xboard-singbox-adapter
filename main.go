@@ -244,7 +244,6 @@ func sum(b []byte) []byte { h := sha256Sum(b); return h[:] }
 func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 	userStats := make([]string, 0, len(users))
 	inboundUsers := make([]any, 0, len(users))
-	idByUUID := map[string]int64{}
 	for _, u := range users {
 		if u.UUID == "" {
 			continue
