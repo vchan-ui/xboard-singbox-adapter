@@ -1,0 +1,496 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sagernet/sing-box/experimental/v2rayapi"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+type Settings struct {
+	BaseURL, Token, NodeID, NodeType  string
+	SingBoxBin, ConfigPath, StatePath string
+	StatsAddr, CertFile, KeyFile      string
+	PollSeconds                       int
+}
+
+type XClient struct {
+	cfg  Settings
+	http *http.Client
+}
+type User struct {
+	ID          int64  `json:"id"`
+	UUID        string `json:"uuid"`
+	SpeedLimit  int64  `json:"speed_limit"`
+	DeviceLimit int    `json:"device_limit"`
+}
+type UserResponse struct {
+	Users []User `json:"users"`
+}
+type ConfigResponse struct {
+	BaseConfig struct {
+		PushInterval int `json:"push_interval"`
+		PullInterval int `json:"pull_interval"`
+	} `json:"base_config"`
+	ServerPort      int            `json:"server_port"`
+	Network         string         `json:"network"`
+	NetworkSettings map[string]any `json:"networkSettings"`
+	TLS             int            `json:"tls"`
+	Flow            string         `json:"flow"`
+	TLSSettings     map[string]any `json:"tls_settings"`
+	Host            string         `json:"host"`
+	ServerName      string         `json:"server_name"`
+	Version         int            `json:"version"`
+	UpMbps          int            `json:"up_mbps"`
+	DownMbps        int            `json:"down_mbps"`
+	Obfs            string         `json:"obfs"`
+	ObfsPassword    string         `json:"obfs-password"`
+}
+type State struct {
+	Last map[string]Counters `json:"last"`
+}
+type Counters struct {
+	Up   int64 `json:"up"`
+	Down int64 `json:"down"`
+}
+
+type Adapter struct {
+	cfg            Settings
+	api            *XClient
+	mu             sync.Mutex
+	users          []User
+	config         ConfigResponse
+	lastConfigHash string
+	lastPush       time.Time
+	state          State
+	child          *exec.Cmd
+}
+
+func env(k, def string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return def
+}
+func loadSettings() (Settings, error) {
+	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60}
+	if n, e := strconv.Atoi(env("POLL_SECONDS", "60")); e == nil && n >= 10 {
+		s.PollSeconds = n
+	}
+	if s.BaseURL == "" || s.Token == "" || s.NodeID == "" {
+		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required")
+	}
+	if s.NodeType != "vless" && s.NodeType != "trojan" && s.NodeType != "hysteria" {
+		return s, fmt.Errorf("NODE_TYPE must be vless, trojan, or hysteria (Xboard's Hysteria2 type is hysteria)")
+	}
+	return s, nil
+}
+func main() {
+	log.SetFlags(log.LstdFlags | log.LUTC)
+	cfg, err := loadSettings()
+	if err != nil {
+		log.Fatal(err)
+	}
+	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
+	_ = a.loadState()
+	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	if err := a.loop(); err != nil {
+		log.Fatal(err)
+	}
+}
+func (a *Adapter) endpoint(path string) string {
+	return a.cfg.BaseURL + "/api/v1/server/UniProxy/" + path
+}
+func (x *XClient) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	u, err := url.Parse(x.endpoint(path))
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	q.Set("token", x.cfg.Token)
+	q.Set("node_id", x.cfg.NodeID)
+	q.Set("node_type", x.cfg.NodeType)
+	u.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return x.http.Do(req)
+}
+func (x *XClient) endpoint(path string) string {
+	return strings.TrimRight(x.cfg.BaseURL, "/") + "/api/v1/server/UniProxy/" + path
+}
+func (x *XClient) get(path string, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := x.request(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+		return fmt.Errorf("Xboard GET %s: HTTP %d: %s", path, r.StatusCode, string(b))
+	}
+	return json.NewDecoder(r.Body).Decode(out)
+}
+func (x *XClient) post(path string, data any) error {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := x.request(ctx, http.MethodPost, path, strings.NewReader(string(b)))
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	if r.StatusCode < 200 || r.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+		return fmt.Errorf("Xboard POST %s: HTTP %d: %s", path, r.StatusCode, string(body))
+	}
+	io.Copy(io.Discard, r.Body)
+	return nil
+}
+func (a *Adapter) loop() error {
+	if err := a.syncOnce(); err != nil {
+		log.Printf("initial sync failed (will retry): %v", err)
+	}
+	t := time.NewTicker(time.Duration(a.cfg.PollSeconds) * time.Second)
+	defer t.Stop()
+	for range t.C {
+		if err := a.syncOnce(); err != nil {
+			log.Printf("sync failed: %v", err)
+		}
+	}
+	return nil
+}
+func (a *Adapter) syncOnce() error {
+	var c ConfigResponse
+	if err := a.api.get("config", &c); err != nil {
+		return err
+	}
+	var u UserResponse
+	if err := a.api.get("user", &u); err != nil {
+		return err
+	}
+	if a.cfg.NodeType == "hysteria" && c.Version != 2 {
+		return fmt.Errorf("Xboard node is type=hysteria but version=%d; set Hysteria version to 2 for Hysteria2", c.Version)
+	}
+	cfgBytes, err := a.buildConfig(c, u.Users)
+	if err != nil {
+		return err
+	}
+	hash := fmt.Sprintf("%x", sum(cfgBytes))
+	if hash != a.lastConfigHash {
+		if err := a.installConfig(cfgBytes); err != nil {
+			return err
+		}
+		a.lastConfigHash = hash
+		a.config = c
+		a.users = u.Users
+		log.Printf("sing-box config updated; users=%d", len(u.Users))
+	} else if a.child == nil {
+		if err := a.startSingBox(); err != nil {
+			return err
+		}
+	}
+	if a.lastPush.IsZero() || time.Since(a.lastPush) >= time.Duration(max(c.BaseConfig.PushInterval, 10))*time.Second {
+		if err := a.collectAndPush(); err != nil {
+			return err
+		}
+		a.lastPush = time.Now()
+	}
+	return nil
+}
+func sum(b []byte) []byte { h := sha256Sum(b); return h[:] }
+func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
+	userStats := make([]string, 0, len(users))
+	inboundUsers := make([]any, 0, len(users))
+	idByUUID := map[string]int64{}
+	for _, u := range users {
+		if u.UUID == "" {
+			continue
+		}
+		userStats = append(userStats, u.UUID)
+		idByUUID[u.UUID] = u.ID
+		switch a.cfg.NodeType {
+		case "vless":
+			x := map[string]any{"name": u.UUID, "uuid": u.UUID}
+			if c.Flow != "" {
+				x["flow"] = c.Flow
+			}
+			inboundUsers = append(inboundUsers, x)
+		case "trojan", "hysteria":
+			inboundUsers = append(inboundUsers, map[string]any{"name": u.UUID, "password": u.UUID})
+		}
+	}
+	in := map[string]any{"type": a.cfg.NodeType, "tag": "node-in", "listen": "::", "listen_port": c.ServerPort, "users": inboundUsers}
+	if c.ServerPort < 1 {
+		return nil, errors.New("Xboard config missing server_port")
+	}
+	if c.Network != "" && c.Network != "tcp" {
+		tr, err := transport(c.Network, c.NetworkSettings)
+		if err != nil {
+			return nil, err
+		}
+		if tr != nil {
+			in["transport"] = tr
+		}
+	}
+	if a.cfg.NodeType == "hysteria" {
+		in["type"] = "hysteria2"
+		in["tls"] = tlsConfig(c.ServerName, a.cfg.CertFile, a.cfg.KeyFile)
+		if c.UpMbps > 0 {
+			in["up_mbps"] = c.UpMbps
+		}
+		if c.DownMbps > 0 {
+			in["down_mbps"] = c.DownMbps
+		}
+		if c.Obfs != "" && c.ObfsPassword != "" {
+			in["obfs"] = map[string]any{"type": c.Obfs, "password": c.ObfsPassword}
+		}
+	} else if a.cfg.NodeType == "trojan" {
+		in["tls"] = tlsConfig(first(c.ServerName, c.Host), a.cfg.CertFile, a.cfg.KeyFile)
+	} else {
+		switch c.TLS {
+		case 0:
+		case 1:
+			in["tls"] = tlsConfig(mapString(c.TLSSettings, "server_name"), a.cfg.CertFile, a.cfg.KeyFile)
+		case 2:
+			rs := c.TLSSettings
+			priv := mapString(rs, "private_key")
+			serverName := mapString(rs, "server_name")
+			target := mapString(rs, "server_port")
+			if priv == "" || serverName == "" || target == "" {
+				return nil, errors.New("VLESS Reality requires private_key, server_name and server_port in Xboard reality_settings")
+			}
+			host, port, ok := strings.Cut(target, ":")
+			if !ok {
+				host = target
+				port = "443"
+			}
+			pn, _ := strconv.Atoi(port)
+			if pn == 0 {
+				pn = 443
+			}
+			short := mapString(rs, "short_id")
+			reality := map[string]any{"enabled": true, "handshake": map[string]any{"server": host, "server_port": pn}, "private_key": priv}
+			if short != "" {
+				reality["short_id"] = []string{short}
+			}
+			in["tls"] = map[string]any{"enabled": true, "server_name": serverName, "reality": reality}
+		default:
+			return nil, fmt.Errorf("unsupported VLESS tls mode %d", c.TLS)
+		}
+	}
+	root := map[string]any{"log": map[string]any{"level": "info", "timestamp": true}, "inbounds": []any{in}, "outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}}, "route": map[string]any{"final": "direct"}, "experimental": map[string]any{"v2ray_api": map[string]any{"listen": a.cfg.StatsAddr, "stats": map[string]any{"enabled": true, "users": userStats}}}}
+	b, err := json.MarshalIndent(root, "", "  ")
+	return b, err
+}
+func transport(network string, settings map[string]any) (map[string]any, error) {
+	if settings == nil {
+		return nil, fmt.Errorf("network %s configured but networkSettings is empty; configure transport settings in Xboard", network)
+	}
+	switch strings.ToLower(network) {
+	case "ws":
+		t := map[string]any{"type": "ws"}
+		if p := mapString(settings, "path"); p != "" {
+			t["path"] = p
+		}
+		if h, ok := settings["headers"]; ok {
+			t["headers"] = h
+		}
+		return t, nil
+	case "grpc":
+		t := map[string]any{"type": "grpc"}
+		if s := mapString(settings, "serviceName"); s != "" {
+			t["service_name"] = s
+		}
+		if s := mapString(settings, "service_name"); s != "" {
+			t["service_name"] = s
+		}
+		return t, nil
+	case "httpupgrade":
+		t := map[string]any{"type": "httpupgrade"}
+		if p := mapString(settings, "path"); p != "" {
+			t["path"] = p
+		}
+		return t, nil
+	default:
+		return nil, fmt.Errorf("transport %q is not implemented in this first adapter build", network)
+	}
+}
+func tlsConfig(serverName, cert, key string) map[string]any {
+	return map[string]any{"enabled": true, "server_name": serverName, "certificate_path": cert, "key_path": key}
+}
+func mapString(m map[string]any, k string) string {
+	if m == nil {
+		return ""
+	}
+	v, _ := m[k].(string)
+	return v
+}
+func first(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+func (a *Adapter) installConfig(data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(a.cfg.ConfigPath), 0755); err != nil {
+		return err
+	}
+	tmp := a.cfg.ConfigPath + ".new"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	check := exec.Command(a.cfg.SingBoxBin, "check", "-c", tmp)
+	out, err := check.CombinedOutput()
+	if err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("sing-box check failed: %v: %s", err, string(out))
+	}
+	if err := os.Rename(tmp, a.cfg.ConfigPath); err != nil {
+		return err
+	}
+	if a.child != nil && a.child.Process != nil {
+		_ = a.child.Process.Kill()
+		_, _ = a.child.Process.Wait()
+		a.child = nil
+	}
+	return a.startSingBox()
+}
+func (a *Adapter) startSingBox() error {
+	cmd := exec.Command(a.cfg.SingBoxBin, "run", "-c", a.cfg.ConfigPath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start sing-box: %w", err)
+	}
+	a.child = cmd
+	go func() {
+		err := cmd.Wait()
+		if err != nil {
+			log.Printf("sing-box exited: %v", err)
+		}
+		if a.child == cmd {
+			a.child = nil
+		}
+	}()
+	time.Sleep(700 * time.Millisecond)
+	if a.child == nil {
+		return errors.New("sing-box exited immediately after start; inspect its logs")
+	}
+	return nil
+}
+func (a *Adapter) collectAndPush() error {
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	req := &v2rayapi.QueryStatsRequest{Patterns: []string{`^user>>>.*>>>traffic>>>(uplink|downlink)$`}, Regexp: true}
+	resp := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/QueryStats", req, resp); err != nil {
+		return fmt.Errorf("query sing-box stats: %w", err)
+	}
+	byUUID := map[string]Counters{}
+	for _, s := range resp.Stat {
+		parts := strings.Split(s.Name, ">>>")
+		if len(parts) != 4 || parts[0] != "user" {
+			continue
+		}
+		c := byUUID[parts[1]]
+		switch parts[3] {
+		case "uplink":
+			c.Up = s.Value
+		case "downlink":
+			c.Down = s.Value
+		}
+		byUUID[parts[1]] = c
+	}
+	ids := map[string]int64{}
+	for _, u := range a.users {
+		ids[u.UUID] = u.ID
+	}
+	payload := map[string][2]int64{}
+	next := State{Last: map[string]Counters{}}
+	for uuid, cur := range byUUID {
+		if _, ok := ids[uuid]; !ok {
+			continue
+		}
+		prev := a.state.Last[uuid]
+		up := cur.Up - prev.Up
+		down := cur.Down - prev.Down
+		if up < 0 {
+			up = cur.Up
+		}
+		if down < 0 {
+			down = cur.Down
+		}
+		if up > 0 || down > 0 {
+			payload[strconv.FormatInt(ids[uuid], 10)] = [2]int64{up, down}
+		}
+		next.Last[uuid] = cur
+	}
+	if len(payload) > 0 {
+		if err := a.api.post("push", payload); err != nil {
+			return err
+		}
+	}
+	a.state = next
+	return a.saveState()
+}
+func (a *Adapter) loadState() error {
+	b, e := os.ReadFile(a.cfg.StatePath)
+	if e != nil {
+		return e
+	}
+	return json.Unmarshal(b, &a.state)
+}
+func (a *Adapter) saveState() error {
+	if err := os.MkdirAll(filepath.Dir(a.cfg.StatePath), 0750); err != nil {
+		return err
+	}
+	b, e := json.Marshal(a.state)
+	if e != nil {
+		return e
+	}
+	tmp := a.cfg.StatePath + ".tmp"
+	if e = os.WriteFile(tmp, b, 0600); e != nil {
+		return e
+	}
+	return os.Rename(tmp, a.cfg.StatePath)
+}
+
+// SHA-256 helper is isolated to keep configuration hashing deterministic.
+func sha256Sum(b []byte) [32]byte { return sha256.Sum256(b) }
