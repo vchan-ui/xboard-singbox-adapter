@@ -134,3 +134,17 @@ func TestBuildSOCKSRejectsTLS(t *testing.T) {
 		t.Fatal("expected SOCKS TLS configuration to be rejected")
 	}
 }
+
+func TestBuildRejectsUnsupportedTCPHeader(t *testing.T) {
+	a := &Adapter{cfg: Settings{NodeType: "vmess"}}
+	_, err := a.buildConfig(ConfigResponse{
+		ServerPort: 443,
+		Network: "tcp",
+		NetworkSettings: map[string]any{
+			"header": map[string]any{"type": "http"},
+		},
+	}, []User{{UUID: "user-uuid"}})
+	if err == nil {
+		t.Fatal("expected unsupported TCP HTTP header to be rejected")
+	}
+}
