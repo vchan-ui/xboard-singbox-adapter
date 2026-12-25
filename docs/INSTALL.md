@@ -53,7 +53,7 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_SERVER
 - .env 保存面板 Token，Linux 权限为 0600；Windows ACL 限制到当前用户和 SYSTEM。仍应把安装目录视为敏感目录。
 - 不要把 .env、证书私钥、UUID 或脱敏前日志提交到 GitHub。
 - TLS 节点需要自行准备证书；脚本不会申请证书、改防火墙或创建面板节点。
-- 默认安装版本为 v0.4.0。维护者发布新版本后，可用 PowerShell 参数 `-Version` 或 Linux 环境变量 `VERSION` 指定版本。
+- 安装脚本默认下载 GitHub Latest Release；也可用 PowerShell 参数 `-Version v0.4.0` 或 Linux 环境变量 `VERSION=v0.4.0` 固定版本。当前 v0.4.0 的二进制包不含新安装脚本；安装脚本从仓库 main 分支单独下载，后续 Release 将把脚本和文档一并打入压缩包。
 - 首次只使用独立测试节点和测试账号。具体验收步骤见 [平台测试文档](TESTING.md)。
 
 ## 与现有 Docker 部署的关系
