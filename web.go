@@ -81,6 +81,13 @@ func startWeb(a *Adapter) error {
 		a.mu.Unlock()
 		writeJSON(w, status)
 	})
+	mux.HandleFunc("/api/traffic", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		a.mu.Lock()
+		samples := append([]TrafficSample(nil), a.trafficHistory...)
+		a.mu.Unlock()
+		writeJSON(w, map[string]any{"samples": samples})
+	})
 	mux.HandleFunc("/api/logs", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
 		writeJSON(w, map[string]any{"lines": dashboardLogs.tail(150)})
