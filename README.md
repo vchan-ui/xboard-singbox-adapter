@@ -1,13 +1,13 @@
 # Xboard UniProxy + sing-box Adapter
 
-> Cedar2025 / Xboard 2025 初始适配实现。每台 VPS 部署一个 Adapter + sing-box 实例；适合将 VLESS、Trojan、Hysteria2 分别部署在不同 VPS 的场景。
+> Cedar2025 / Xboard 2025 初始适配实现。每台 VPS 部署一个 Adapter + sing-box 实例；适合将 VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS 分别部署在不同 VPS 的场景。
 
 **当前状态：实验 / 联调阶段，不是生产认证版本。** 首次使用必须先用测试节点验证面板配置映射、协议握手、流量增量入账和重启恢复。当前版本尚未实现 Xboard 设备数限制、用户限速及节点状态上报。
 
 ## 功能概览
 
 - 从 Xboard UniProxy API 拉取指定节点配置和可用用户。
-- 生成 sing-box VLESS、Trojan 或 Hysteria2 inbound 配置。
+- 生成 sing-box VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC 或 AnyTLS inbound 配置（新增协议仍需真实节点联调）。
 - 使用 `sing-box check` 校验候选配置后再替换当前配置。
 - 配置变化时重启 sing-box 子进程。
 - 读取 sing-box V2Ray API 用户级统计，将 UUID 对应回 Xboard 用户 ID。
@@ -38,6 +38,11 @@ Adapter（每台 VPS 一个） ── sing-box V2Ray Stats API（仅本机 127.0
 | VPS 01 | VLESS | `vless` | 按节点配置使用 TLS 或 Reality |
 | VPS 02 | Hysteria2 | `hysteria` | Xboard 内部类型使用 `hysteria`，协议版本设为 2 |
 | VPS 03 | Trojan | `trojan` | 配置域名、端口及有效 TLS 证书 |
+| VPS 04 | SOCKS5 | `socks` | 使用 Cedar 用户 UUID 作为用户名和密码 |
+| VPS 05 | Shadowsocks | `shadowsocks` | 按 Cedar cipher 与 server_key 派生用户密码 |
+| VPS 06 | VMess | `vmess` | 按 Cedar TLS 与 network 设置生成 inbound |
+| VPS 07 | TUIC | `tuic` | 使用 UUID/密码认证及 TLS |
+| VPS 08 | AnyTLS | `anytls` | 使用 UUID 密码认证及 TLS |
 
 每台 VPS 使用自己对应的 Node ID、监听端口和证书。不要把三个节点配置混用。
 
@@ -163,7 +168,7 @@ docker compose down
 
 ## Xboard 节点创建提示
 
-1. 在 Xboard 后台分别创建 VLESS、Hysteria2、Trojan 节点。
+1. 在 Cedar/Xboard 后台创建所需协议节点；当前适配器支持 VLESS、Hysteria2、Trojan、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
 2. 为每个节点指定独立端口、用户组和协议参数。
 3. Hysteria2 节点在面板内部类型选 Hysteria，并将协议版本设置为 `2`。
 4. 记录每个节点的 Node ID。
@@ -178,7 +183,7 @@ docker compose down
 4. **传输层需核对：** 初版支持 TCP（默认）、WebSocket、gRPC、HTTPUpgrade。不同 Cedar/Xboard fork 的 `networkSettings` 结构可能不同，启用非 TCP 前必须对照实际 API 返回值。
 5. **TLS / Reality 需联调：** 不同版本的 `tls_settings` 字段可能不同，必须在测试节点上检查生成的配置和 `sing-box check` 结果。
 6. **版本固定：** Dockerfile 当前固定使用 sing-box `v1.12.0` 作为测试基线，不代表最新版本；升级前必须回归测试。
-7. **构建验证状态：** 当前开发环境尚未完成依赖下载和完整 Go 编译验证。首次部署构建失败时，请保留完整日志用于定位，不要直接用于正式用户。
+7. **构建验证状态：** 新增协议的代码与自动化配置测试处于开发分支验证阶段；CI 构建成功不等于真实协议握手、用户级流量统计和重启恢复已通过。首次部署必须先用测试节点联调，不要直接用于正式用户。
 
 ## Xboard UniProxy API 使用
 
