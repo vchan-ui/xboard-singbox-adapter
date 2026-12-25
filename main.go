@@ -91,6 +91,7 @@ type Adapter struct {
 	syncMu         sync.Mutex
 	lastSync       time.Time
 	lastError      string
+	manualStopped  bool
 }
 
 func env(k, def string) string {
@@ -243,7 +244,7 @@ func (a *Adapter) syncOnce() (retErr error) {
 		a.users = u.Users
 		a.mu.Unlock()
 		log.Printf("sing-box config updated; users=%d", len(u.Users))
-	} else if !a.isSingBoxRunning() {
+	} else if !a.isSingBoxRunning() && !a.isManualStopped() {
 		if err := a.startSingBox(); err != nil {
 			return err
 		}
@@ -516,8 +517,10 @@ func (a *Adapter) installConfig(data []byte) error {
 		return err
 	}
 	a.mu.Lock()
+	stopped := a.manualStopped
 	child := a.child
 	a.mu.Unlock()
+	if stopped { return nil }
 	if child != nil && child.Process != nil {
 		if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) { return err }
 		deadline := time.Now().Add(3 * time.Second)
@@ -635,6 +638,12 @@ func (a *Adapter) saveState() error {
 
 // SHA-256 helper is isolated to keep configuration hashing deterministic.
 func sha256Sum(b []byte) [32]byte { return sha256.Sum256(b) }
+
+func (a *Adapter) isManualStopped() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.manualStopped
+}
 
 func (a *Adapter) isSingBoxRunning() bool {
 	a.mu.Lock()
