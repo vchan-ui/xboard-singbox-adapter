@@ -2,10 +2,10 @@
 
 Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
-> **当前版本：v0.3.0（含 Web UI；实验 / 联调版本）**  
+> **当前版本：v0.4.0（含 Web UI 与节点资源状态上报；实验 / 联调版本）**  
 > 本版本已完成代码构建和自动化配置生成测试，但尚未完成所有协议的真实节点握手、用户流量归属、限速 / 设备限制、节点状态上报及长期重启恢复验证。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
-- v0.3.0 保留 CLI 启动方式，并新增嵌入式 Web 管理界面。
+- v0.4.0 保留 CLI 启动方式，提供嵌入式 Web 管理界面与跨平台系统资源监控。
 - 支持节点类型：VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
 - 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。
 - v0.3.0 增加嵌入式 Web 管理界面；CLI 启动方式保持不变，页面与 API 由同一个可执行文件提供。
@@ -25,7 +25,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 - Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
 - 设备数限制及在线 IP 同步尚未实现（未完整实现 `/alive`、`/alivelist`）。
-- 节点状态 / 负载上报尚未实现（`/status`）。
+- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；尚未实现节点在线 IP / 设备数同步（`/alive`、`/alivelist`）。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
 
@@ -199,7 +199,7 @@ cd /opt/xboard-singbox-adapter
 docker compose up -d --build
 ```
 
-## 7. Web UI 管理界面（v0.3.0）
+## 7. Web UI 管理界面（v0.4.0）
 
 启动 Adapter 后，浏览器管理界面默认地址为 `http://127.0.0.1:9090`。在 Docker Compose 的 `network_mode: host` 模式下，页面由宿主机网络直接提供。远程管理建议通过 SSH 隧道访问：
 
@@ -217,7 +217,7 @@ WEB_USERNAME=admin
 WEB_PASSWORD=请替换为足够长的随机密码
 ```
 
-同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供状态查看、最近日志、手动配置同步和 sing-box 重启；它不替代 Xboard 面板，也不会显示尚未实现的设备在线数、节点负载或用户实时带宽。
+同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP、在线用户数、设备限制及用户级限速仍未实现。
 
 ## 8. 更新、重启与卸载
 
@@ -266,6 +266,7 @@ docker compose down
 - `GET /api/v1/server/UniProxy/config`
 - `GET /api/v1/server/UniProxy/user`
 - `POST /api/v1/server/UniProxy/push`
+- `POST /api/v1/server/UniProxy/status`（`cpu` 百分比；`mem`、`swap`、`disk` 的 `total` / `used` 均为字节）
 
 `push` 使用用户 ID 对应的流量增量 map，流量值为 `[upload_bytes, download_bytes]`。请求认证参数包含 `token`、`node_id` 和 `node_type`。具体字段应以正在使用的 Cedar/Xboard fork 的 API 实际响应为准。
 
