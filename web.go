@@ -95,7 +95,7 @@ func startWeb(a *Adapter) error {
 				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()}); return
 			}
 			deadline := time.Now().Add(3*time.Second)
-			for a.child != nil && time.Now().Before(deadline) { time.Sleep(50*time.Millisecond) }
+			for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50*time.Millisecond) }
 		}
 		if err := a.startSingBox(); err != nil {
 			a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock()
