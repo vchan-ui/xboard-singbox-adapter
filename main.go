@@ -513,10 +513,14 @@ func (a *Adapter) installConfig(data []byte) error {
 	if err := os.Rename(tmp, a.cfg.ConfigPath); err != nil {
 		return err
 	}
-	if a.child != nil && a.child.Process != nil {
-		_ = a.child.Process.Kill()
-		_, _ = a.child.Process.Wait()
-		a.child = nil
+	a.mu.Lock()
+	child := a.child
+	a.mu.Unlock()
+	if child != nil && child.Process != nil {
+		_ = child.Process.Kill()
+		a.mu.Lock()
+		if a.child == child { a.child = nil }
+		a.mu.Unlock()
 	}
 	return a.startSingBox()
 }
@@ -527,15 +531,17 @@ func (a *Adapter) startSingBox() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start sing-box: %w", err)
 	}
+	a.mu.Lock()
 	a.child = cmd
+	a.mu.Unlock()
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
 			log.Printf("sing-box exited: %v", err)
 		}
-		if a.child == cmd {
-			a.child = nil
-		}
+		a.mu.Lock()
+		if a.child == cmd { a.child = nil }
+		a.mu.Unlock()
 	}()
 	time.Sleep(700 * time.Millisecond)
 	if a.child == nil {
