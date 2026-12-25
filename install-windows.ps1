@@ -64,19 +64,38 @@ if (-not (Test-Path $EnvFile)) {
   Write-Host "发现现有 .env，保留原配置，不覆盖。" -ForegroundColor Yellow
 }
 
+$LaunchScript = Join-Path $InstallDir "start.ps1"
 $StartScript = Join-Path $InstallDir "start.bat"
 $StopScript = Join-Path $InstallDir "stop.bat"
+@'
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Get-Content -LiteralPath (Join-Path $root ".env") -Encoding UTF8 | ForEach-Object {
+  $line = $_.Trim()
+  if (-not $line -or $line.StartsWith("#")) { return }
+  $pair = $line -split "=",2
+  if ($pair.Count -eq 2) { [Environment]::SetEnvironmentVariable($pair[0].Trim(),$pair[1].Trim(),"Process") }
+}
+$exe = Join-Path $root "xboard-adapter.exe"
+$existing = Get-Process -Name "xboard-adapter" -ErrorAction SilentlyContinue
+if ($existing) { Write-Host "Adapter 已运行，PID：$($existing.Id -join ', ')"; exit 0 }
+$p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -WindowStyle Minimized
+Start-Sleep -Seconds 2
+if ($p.HasExited) { throw "Adapter 启动失败，请检查配置和系统日志。" }
+Write-Host "Adapter 已启动，PID：$($p.Id)"
+Write-Host "Web UI：http://127.0.0.1:9090"
+'@ | Set-Content -Path $LaunchScript -Encoding UTF8
 @"
 @echo off
-cd /d "$InstallDir"
-start "Xboard Adapter" /min "$InstallDir\xboard-adapter.exe"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"
+if errorlevel 1 pause
 "@ | Set-Content -Path $StartScript -Encoding ASCII
 @"
 @echo off
 powershell.exe -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9090/api/stop -TimeoutSec 5 | Out-Null } catch {}"
 taskkill /IM xboard-adapter.exe /T /F
 "@ | Set-Content -Path $StopScript -Encoding ASCII
-Start-Process -FilePath (Join-Path $InstallDir "xboard-adapter.exe") -WorkingDirectory $InstallDir
+& $LaunchScript
 Write-Host "安装完成。Web UI: http://127.0.0.1:9090" -ForegroundColor Green
 Write-Host "启动：$StartScript  停止：$StopScript"
 Write-Host "TLS 节点请将证书放入 $InstallDir\certs。首次请仅使用测试节点。"
