@@ -2,12 +2,12 @@
 
 Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
-> **版本：v0.2.0（实验 / 联调版本）**  
+> **开发版本：v0.3.0（Web UI 开发中；仍为实验 / 联调版本）**  
 > 本版本已完成代码构建和自动化配置生成测试，但尚未完成所有协议的真实节点握手、用户流量归属、限速 / 设备限制、节点状态上报及长期重启恢复验证。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
-- GitHub Release: https://github.com/vchan-ui/xboard-singbox-adapter/releases/tag/v0.2.0
+- 当前稳定发布版：v0.2.1（CLI）；v0.3.0 Web UI 尚未发布正式 Release。
 - 支持节点类型：VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
-- 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。
+- 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。\n- v0.3.0 增加嵌入式 Web 管理界面；CLI 启动方式保持不变，页面与 API 由同一个可执行文件提供。
 
 ## 1. 功能范围
 
@@ -184,7 +184,7 @@ docker compose logs -f --tail=200
 | `SINGBOX_BIN` | sing-box 可执行文件路径 |
 | `SINGBOX_CONFIG_PATH` | sing-box 配置文件路径 |
 | `SINGBOX_STATS_ADDR` | V2Ray Stats API 地址，默认 `127.0.0.1:10085` |
-| `STATE_PATH` | 本地流量统计快照路径 |
+| `STATE_PATH` | 本地流量统计快照路径 |\n| `WEB_ADDR` | Web UI 监听地址，默认 `127.0.0.1:9090` |\n| `WEB_USERNAME` | Web UI Basic Auth 用户名；远程监听时必填 |\n| `WEB_PASSWORD` | Web UI Basic Auth 密码；远程监听时必填，建议使用长随机密码 |
 | `TLS_CERT_FILE` | 容器内 TLS 证书路径 |
 | `TLS_KEY_FILE` | 容器内 TLS 私钥路径 |
 
@@ -195,7 +195,7 @@ cd /opt/xboard-singbox-adapter
 docker compose up -d --build
 ```
 
-## 7. 更新、重启与卸载
+## 7. Web UI 管理界面（v0.3.0）\n\n启动 Adapter 后，浏览器管理界面默认地址为 `http://127.0.0.1:9090`。在 Docker Compose 的 `network_mode: host` 模式下，页面由宿主机网络直接提供。远程管理建议通过 SSH 隧道访问：\n\n```bash\nssh -L 9090:127.0.0.1:9090 user@YOUR_VPS\n```\n\n然后在本地浏览器打开 `http://127.0.0.1:9090`。\n\n如确需监听远程网卡，必须设置用户名和强密码，例如：\n\n```dotenv\nWEB_ADDR=0.0.0.0:9090\nWEB_USERNAME=admin\nWEB_PASSWORD=请替换为足够长的随机密码\n```\n\n同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供状态查看、最近日志、手动配置同步和 sing-box 重启；它不替代 Xboard 面板，也不会显示尚未实现的设备在线数、节点负载或用户实时带宽。\n\n## 8. 更新、重启与卸载
 
 查看日志：
 
@@ -220,7 +220,7 @@ docker compose down
 
 彻底卸载前先停止容器；确认不再需要本地配置、证书和流量快照后，再手动删除 `/opt/xboard-singbox-adapter`。
 
-## 8. 建议的联调验收顺序
+## 9. 建议的联调验收顺序
 
 建议一次只验证一种协议、一台 VPS：
 
@@ -235,7 +235,7 @@ docker compose down
 
 **CI 构建成功仅代表代码可构建及自动化测试通过，不代表上述联调步骤已经完成。**
 
-## 9. UniProxy API
+## 10. UniProxy API
 
 当前 Adapter 使用以下接口：
 
@@ -245,7 +245,7 @@ docker compose down
 
 `push` 使用用户 ID 对应的流量增量 map，流量值为 `[upload_bytes, download_bytes]`。请求认证参数包含 `token`、`node_id` 和 `node_type`。具体字段应以正在使用的 Cedar/Xboard fork 的 API 实际响应为准。
 
-## 10. 故障排查
+## 11. 故障排查
 
 ### 容器反复重启
 
@@ -274,7 +274,7 @@ docker compose logs --tail=300
 
 确认 sing-box V2Ray API 仅监听本机 `127.0.0.1:10085`，检查用户 UUID 与 Xboard 用户是否匹配，并查看 Adapter 日志中的 `push` 请求错误。不要在不了解后果时手动重置 `state/state.json`。
 
-## 11. 安全注意事项
+## 12. 安全注意事项
 
 - 不要将 `.env`、`server_token`、TLS 私钥、Reality 私钥或真实用户 UUID 提交到 GitHub。
 - 不要将 sing-box Stats API（默认 `127.0.0.1:10085`）暴露到公网。
@@ -282,7 +282,7 @@ docker compose logs --tail=300
 - 不要在公开 Issue 上传未脱敏日志、完整配置或包含用户凭据的截图。
 - 首次部署使用测试节点和测试账号，确认真实连接及流量入账后再扩大使用范围。
 
-## 12. 反馈问题时请提供
+## 13. 反馈问题时请提供
 
 - Cedar/Xboard 的准确版本或 commit；
 - 脱敏后的节点配置截图；
