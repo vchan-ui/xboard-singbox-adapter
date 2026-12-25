@@ -74,6 +74,10 @@ jobs:
       - name: Add configuration examples
         run: |
           cp README.md .env.example docker-compose.yml Dockerfile dist/${{ matrix.target }}/
+          mkdir -p dist/${{ matrix.target }}/docs
+          cp docs/INSTALL.md docs/TESTING.md dist/${{ matrix.target }}/docs/
+          if [ "${{ matrix.goos }}" = "windows" ]; then cp install-windows.ps1 dist/${{ matrix.target }}/; fi
+          if [ "${{ matrix.goos }}" = "linux" ]; then cp install-linux.sh dist/${{ matrix.target }}/; chmod +x dist/${{ matrix.target }}/install-linux.sh; fi
           if [ "${{ matrix.archive }}" = "tar.gz" ]; then
             tar -czf dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz -C dist/${{ matrix.target }} .
           else
@@ -103,6 +107,11 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
