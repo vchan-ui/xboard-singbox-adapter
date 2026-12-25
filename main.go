@@ -250,8 +250,7 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 			continue
 		}
 		userStats = append(userStats, u.UUID)
-		idByUUID[u.UUID] = u.ID
-			switch a.cfg.NodeType {
+		switch a.cfg.NodeType {
 		case "vless", "vmess":
 			x := map[string]any{"name": u.UUID, "uuid": u.UUID}
 			if a.cfg.NodeType == "vless" && c.Flow != "" {
@@ -344,6 +343,9 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 	} else if a.cfg.NodeType == "socks" {
 		// Cedar SOCKS subscription credentials are UUID:UUID. sing-box SOCKS
 		// inbound has no TLS field; the protocol is served as SOCKS5 with auth.
+		if c.TLS != 0 {
+			return nil, errors.New("Cedar SOCKS TLS is enabled, but sing-box SOCKS inbound does not support TLS; disable TLS for this node")
+		}
 	} else if a.cfg.NodeType == "shadowsocks" {
 		// Shadowsocks TLS is not part of the sing-box inbound protocol.
 	} else {
@@ -357,7 +359,7 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 			serverName := mapString(rs, "server_name")
 			target := mapString(rs, "server_port")
 			if priv == "" || serverName == "" || target == "" {
-				return nil, errors.New("VLESS Reality requires private_key, server_name and server_port in Xboard reality_settings")
+				return nil, fmt.Errorf("%s Reality requires private_key, server_name and server_port in tls_settings", a.cfg.NodeType)
 			}
 			host, port, ok := strings.Cut(target, ":")
 			if !ok {
