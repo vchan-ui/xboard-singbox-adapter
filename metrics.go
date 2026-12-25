@@ -22,7 +22,6 @@ type SystemMetrics struct {
 	Mem  ByteUsage `json:"mem"`
 	Swap ByteUsage `json:"swap"`
 	Disk ByteUsage `json:"disk"`
-	At   time.Time `json:"at"`
 }
 
 func collectSystemMetrics() (SystemMetrics, error) {
@@ -61,6 +60,5 @@ func collectSystemMetrics() (SystemMetrics, error) {
 		Mem: ByteUsage{Total: vm.Total, Used: vm.Used},
 		Swap: ByteUsage{Total: swap.Total, Used: swap.Used},
 		Disk: ByteUsage{Total: du.Total, Used: du.Used},
-		At: time.Now().UTC(),
 	}, nil
 }
