@@ -1,0 +1,6 @@
+.env
+state/
+certs/
+sing-box/
+.git/
+*.zip
