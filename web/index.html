@@ -18,7 +18,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;b
 @media(max-width:850px){.grid{grid-template-columns:repeat(2,1fr)}.details{grid-template-columns:1fr}}@media(max-width:520px){header{padding:0 16px}.wrap{margin:24px auto;padding:0 14px}.top{align-items:start;flex-direction:column}.grid{grid-template-columns:1fr 1fr}.metric{font-size:22px}.card{padding:14px}}
 </style></head>
 <body>
-<header><div class="brand"><div class="logo">X</div><div>Xboard Adapter <div class="muted">sing-box 节点管理</div></div></div><div class="muted">v0.3.0 · Web Console</div></header>
+<header><div class="brand"><div class="logo">X</div><div>Xboard Adapter <div class="muted">sing-box 节点管理</div></div></div><div class="muted">v0.4.0 · Web Console</div></header>
 <main class="wrap">
 <div class="top"><div><h1>运行概览</h1><div class="muted">查看节点运行状态、同步配置并管理 sing-box 服务</div></div><div class="actions"><button id="sync">⟳ 同步配置</button><button id="start">启动</button><button id="stop">停止</button><button class="primary" id="restart">重启 sing-box</button></div></div>
 <div class="grid">
@@ -27,6 +27,13 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;b
 <div class="card"><div class="label">配置用户数</div><div class="metric" id="users">--</div><div class="label">最近一次拉取的用户数</div></div>
 <div class="card"><div class="label">节点监听端口</div><div class="metric" id="port">--</div><div class="label">由面板节点配置提供</div></div><div class="card"><div class="label">累计上传</div><div class="metric" id="trafficup">--</div><div class="label">当前 sing-box 进程计数</div></div><div class="card"><div class="label">累计下载</div><div class="metric" id="trafficdown">--</div><div class="label">当前 sing-box 进程计数</div></div>
 </div>
+<section class="section"><h2>服务器资源监控 <span class="muted">数据采集成功后自动上报 Cedar/Xboard</span></h2>
+<div class="grid">
+<div class="card"><div class="label">CPU 使用率</div><div class="metric" id="cpu">--</div><div class="label">系统 CPU 百分比</div></div>
+<div class="card"><div class="label">内存使用</div><div class="metric" id="memory">--</div><div class="label" id="memorydetail">总量 / 已用</div></div>
+<div class="card"><div class="label">Swap 使用</div><div class="metric" id="swap">--</div><div class="label" id="swapdetail">总量 / 已用</div></div>
+<div class="card"><div class="label">磁盘使用</div><div class="metric" id="disk">--</div><div class="label" id="diskdetail">总量 / 已用</div></div>
+</div><div class="muted" style="margin-top:10px">最近成功上报：<span id="laststatus">--</span> <span id="statuserror" class="error"></span></div></section>
 <div class="details section">
 <section class="card"><h2>节点与面板</h2>
 <div class="rowline"><span>节点 ID</span><strong id="node">--</strong></div><div class="rowline"><span>面板地址</span><strong id="panel">--</strong></div><div class="rowline"><span>轮询间隔</span><strong id="poll">--</strong></div><div class="rowline"><span>最后同步</span><strong id="lastsync">--</strong></div><div class="rowline"><span>Stats API</span><strong id="stats">--</strong></div></section>
@@ -41,7 +48,12 @@ const $=id=>document.getElementById(id);
 async function api(path,method="GET"){const r=await fetch(path,{method,headers:{"Accept":"application/json"}});const d=await r.json().catch(()=>({error:"服务返回无效响应"}));if(!r.ok)throw new Error(d.error||r.statusText);return d}
 function val(id,v){$(id).textContent=(v===undefined||v===null||v==="")?"--":v}\nfunction bytes(v){let n=Number(v||0),u=["B","KB","MB","GB","TB"],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i?2:0)+" "+u[i]}
 function drawTraffic(samples){const c=$("trafficChart"),ctx=c.getContext("2d"),w=c.clientWidth||800,h=180,dpr=window.devicePixelRatio||1;c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);ctx.strokeStyle="#293a55";ctx.lineWidth=1;for(let i=0;i<4;i++){const y=12+i*(h-30)/3;ctx.beginPath();ctx.moveTo(42,y);ctx.lineTo(w-8,y);ctx.stroke()}if(!samples.length){ctx.fillStyle="#8fa0b8";ctx.fillText("等待流量采样…",52,32);return}const max=Math.max(1,...samples.map(x=>Math.max(x.up,x.down)));function line(key,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();samples.forEach((x,i)=>{const px=42+(w-54)*(samples.length===1?1:i/(samples.length-1)),py=h-18-(h-42)*(x[key]/max);if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py)});ctx.stroke()}line("up","#58a6ff");line("down","#f2a65a");ctx.fillStyle="#8fa0b8";ctx.fillText("上传",48,12);ctx.fillStyle="#58a6ff";ctx.fillRect(80,4,9,9);ctx.fillStyle="#8fa0b8";ctx.fillText("下载",110,12);ctx.fillStyle="#f2a65a";ctx.fillRect(142,4,9,9)}
-async function refresh(){try{const s=await api("/api/status");$("running").innerHTML='<span class="dot '+(s.running?"ok":"bad")+'"></span>'+(s.running?"运行中":"已停止");val("statehint",s.last_error?"存在错误":"服务状态正常");val("type",s.node_type);val("users",s.users);val("port",s.listen_port);val("trafficup",bytes(s.traffic_up));val("trafficdown",bytes(s.traffic_down));val("node",s.node_id);val("panel",s.panel);val("poll",s.poll_seconds+" 秒");val("lastsync",s.last_sync?new Date(s.last_sync).toLocaleString():"尚未同步");val("stats",s.stats_addr);val("webaddr",s.web_addr);if(s.last_error){$("statehint").className="label error";$("statehint").textContent=s.last_error}else $("statehint").className="label";
+async function refresh(){try{const s=await api("/api/status");$("running").innerHTML='<span class="dot '+(s.running?"ok":"bad")+'"></span>'+(s.running?"运行中":"已停止");val("statehint",s.last_error?"存在错误":"服务状态正常");val("type",s.node_type);val("users",s.users);val("port",s.listen_port);val("trafficup",bytes(s.traffic_up));val("trafficdown",bytes(s.traffic_down));val("node",s.node_id);val("panel",s.panel);val("poll",s.poll_seconds+" 秒");val("lastsync",s.last_sync?new Date(s.last_sync).toLocaleString():"尚未同步");val("stats",s.stats_addr);val("webaddr",s.web_addr);
+const m=s.system_metrics||{};const pct=(x)=>Number.isFinite(Number(x))?Number(x).toFixed(1)+"%":"--";
+function usage(id,detail,x){if(!x||!x.total){val(id,"不可用");val(detail,"未采集到数据");return}val(id,pct(x.used/x.total*100));val(detail,bytes(x.used)+" / "+bytes(x.total))}
+val("cpu",m.cpu===undefined?"不可用":pct(m.cpu));usage("memory","memorydetail",m.mem);usage("swap","swapdetail",m.swap);usage("disk","diskdetail",m.disk);
+val("laststatus",s.last_status?new Date(s.last_status).toLocaleString():"尚未成功上报");val("statuserror",s.status_error||"");
+if(s.last_error){$("statehint").className="label error";$("statehint").textContent=s.last_error}else $("statehint").className="label";
 const t=await api("/api/traffic");drawTraffic(t.samples||[]);const l=await api("/api/logs");$("logs").textContent=(l.lines||[]).join("\n")||"暂无日志";$("logs").scrollTop=$("logs").scrollHeight;
 }catch(e){$("statehint").textContent=e.message;$("statehint").className="label error"}}
 async function action(id,path,label){const b=$(id);b.disabled=true;try{const d=await api(path,"POST");b.textContent=d.message||"操作完成";await refresh()}catch(e){alert(e.message)}finally{setTimeout(()=>{b.disabled=false;b.textContent=label},1800)}}
