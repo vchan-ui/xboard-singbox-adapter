@@ -98,6 +98,9 @@ type Adapter struct {
 	lastError      string
 	manualStopped  bool
 	trafficHistory []TrafficSample
+	lastStatus time.Time
+	systemMetrics SystemMetrics
+	statusError string
 }
 
 func env(k, def string) string {
@@ -260,6 +263,30 @@ func (a *Adapter) syncOnce() (retErr error) {
 			return err
 		}
 		a.lastPush = time.Now()
+	}
+	statusInterval := time.Duration(max(c.BaseConfig.PushInterval, 60)) * time.Second
+	a.mu.Lock()
+	statusDue := a.lastStatus.IsZero() || time.Since(a.lastStatus) >= statusInterval
+	a.mu.Unlock()
+	if statusDue {
+		metrics, err := collectSystemMetrics()
+		if err != nil {
+			a.mu.Lock()
+			a.statusError = err.Error()
+			a.mu.Unlock()
+			log.Printf("system metrics collection failed: %v", err)
+		} else if err := a.api.post("status", metrics); err != nil {
+			a.mu.Lock()
+			a.statusError = err.Error()
+			a.mu.Unlock()
+			log.Printf("Xboard status report failed: %v", err)
+		} else {
+			a.mu.Lock()
+			a.systemMetrics = metrics
+			a.lastStatus = time.Now()
+			a.statusError = ""
+			a.mu.Unlock()
+		}
 	}
 	return nil
 }

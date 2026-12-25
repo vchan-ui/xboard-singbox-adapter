@@ -71,12 +71,12 @@ func startWeb(a *Adapter) error {
 		a.mu.Lock()
 		running := a.child != nil
 		status := map[string]any{
-			"version": "v0.3.0", "running": running, "manually_stopped": a.manualStopped,
+			"version": "v0.4.0", "running": running, "manually_stopped": a.manualStopped,
 			"node_id": a.cfg.NodeID, "node_type": a.cfg.NodeType,
 			"panel": a.cfg.BaseURL, "listen_port": a.config.ServerPort,
 			"users": len(a.users), "poll_seconds": a.cfg.PollSeconds,
 			"stats_addr": a.cfg.StatsAddr, "last_sync": a.lastSync,
-			"last_error": redactSecrets(a.lastError), "web_addr": addr, "traffic_up": sumTraffic(a.state.Last, true), "traffic_down": sumTraffic(a.state.Last, false),
+			"last_error": redactSecrets(a.lastError), "web_addr": addr, "traffic_up": sumTraffic(a.state.Last, true), "traffic_down": sumTraffic(a.state.Last, false), "system_metrics": a.systemMetrics, "last_status": a.lastStatus, "status_error": redactSecrets(a.statusError),
 		}
 		a.mu.Unlock()
 		writeJSON(w, status)
