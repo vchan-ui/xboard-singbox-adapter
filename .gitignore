@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+state/
+certs/
+sing-box/
+*.pem
+*.key
+*.log
