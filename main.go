@@ -311,7 +311,14 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 			in["padding_scheme"] = padding
 		}
 	}
-	if c.Network != "" && c.Network != "tcp" {
+	if strings.EqualFold(c.Network, "tcp") && c.NetworkSettings != nil {
+		header, _ := c.NetworkSettings["header"].(map[string]any)
+		headerType := strings.ToLower(mapString(header, "type"))
+		if headerType != "" && headerType != "none" {
+			return nil, fmt.Errorf("Cedar TCP header type %q is not supported by this sing-box adapter; disable TCP header obfuscation or use a supported transport", headerType)
+		}
+	}
+	if c.Network != "" && !strings.EqualFold(c.Network, "tcp") {
 		tr, err := transport(c.Network, c.NetworkSettings)
 		if err != nil {
 			return nil, err
