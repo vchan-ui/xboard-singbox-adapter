@@ -2,7 +2,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -47,6 +47,7 @@ jobs:
 
       - name: Resolve and verify Go dependencies
         run: |
+          gofmt -w *.go
           go mod tidy
           go mod download
           go test ./...
