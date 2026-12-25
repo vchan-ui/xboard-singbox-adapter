@@ -20,12 +20,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;b
 <body>
 <header><div class="brand"><div class="logo">X</div><div>Xboard Adapter <div class="muted">sing-box 节点管理</div></div></div><div class="muted">v0.3.0 · Web Console</div></header>
 <main class="wrap">
-<div class="top"><div><h1>运行概览</h1><div class="muted">查看节点运行状态、同步配置并管理 sing-box 服务</div></div><div class="actions"><button id="sync">⟳ 同步配置</button><button class="primary" id="restart">重启 sing-box</button></div></div>
+<div class="top"><div><h1>运行概览</h1><div class="muted">查看节点运行状态、同步配置并管理 sing-box 服务</div></div><div class="actions"><button id="sync">⟳ 同步配置</button><button id="start">启动</button><button id="stop">停止</button><button class="primary" id="restart">重启 sing-box</button></div></div>
 <div class="grid">
 <div class="card"><div class="label">sing-box 服务</div><div class="metric" id="running">--</div><div class="label" id="statehint">等待状态读取</div></div>
 <div class="card"><div class="label">当前节点协议</div><div class="metric" id="type">--</div><div class="label">Xboard 节点类型</div></div>
 <div class="card"><div class="label">配置用户数</div><div class="metric" id="users">--</div><div class="label">最近一次拉取的用户数</div></div>
-<div class="card"><div class="label">节点监听端口</div><div class="metric" id="port">--</div><div class="label">由面板节点配置提供</div></div>
+<div class="card"><div class="label">节点监听端口</div><div class="metric" id="port">--</div><div class="label">由面板节点配置提供</div></div><div class="card"><div class="label">累计上传</div><div class="metric" id="trafficup">--</div><div class="label">当前 sing-box 进程计数</div></div><div class="card"><div class="label">累计下载</div><div class="metric" id="trafficdown">--</div><div class="label">当前 sing-box 进程计数</div></div>
 </div>
 <div class="details section">
 <section class="card"><h2>节点与面板</h2>
@@ -38,8 +38,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;b
 <script>
 const $=id=>document.getElementById(id);
 async function api(path,method="GET"){const r=await fetch(path,{method,headers:{"Accept":"application/json"}});const d=await r.json().catch(()=>({error:"服务返回无效响应"}));if(!r.ok)throw new Error(d.error||r.statusText);return d}
-function val(id,v){$(id).textContent=(v===undefined||v===null||v==="")?"--":v}
-async function refresh(){try{const s=await api("/api/status");$("running").innerHTML='<span class="dot '+(s.running?"ok":"bad")+'"></span>'+(s.running?"运行中":"已停止");val("statehint",s.last_error?"存在错误":"服务状态正常");val("type",s.node_type);val("users",s.users);val("port",s.listen_port);val("node",s.node_id);val("panel",s.panel);val("poll",s.poll_seconds+" 秒");val("lastsync",s.last_sync?new Date(s.last_sync).toLocaleString():"尚未同步");val("stats",s.stats_addr);val("webaddr",s.web_addr);if(s.last_error){$("statehint").className="label error";$("statehint").textContent=s.last_error}else $("statehint").className="label";
+function val(id,v){$(id).textContent=(v===undefined||v===null||v==="")?"--":v}\nfunction bytes(v){let n=Number(v||0),u=["B","KB","MB","GB","TB"],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i?2:0)+" "+u[i]}
+async function refresh(){try{const s=await api("/api/status");$("running").innerHTML='<span class="dot '+(s.running?"ok":"bad")+'"></span>'+(s.running?"运行中":"已停止");val("statehint",s.last_error?"存在错误":"服务状态正常");val("type",s.node_type);val("users",s.users);val("port",s.listen_port);val("trafficup",bytes(s.traffic_up));val("trafficdown",bytes(s.traffic_down));val("node",s.node_id);val("panel",s.panel);val("poll",s.poll_seconds+" 秒");val("lastsync",s.last_sync?new Date(s.last_sync).toLocaleString():"尚未同步");val("stats",s.stats_addr);val("webaddr",s.web_addr);if(s.last_error){$("statehint").className="label error";$("statehint").textContent=s.last_error}else $("statehint").className="label";
 const l=await api("/api/logs");$("logs").textContent=(l.lines||[]).join("\n")||"暂无日志";$("logs").scrollTop=$("logs").scrollHeight;
 }catch(e){$("statehint").textContent=e.message;$("statehint").className="label error"}}
 async function action(id,path){const b=$(id);b.disabled=true;try{const d=await api(path,"POST");b.textContent=d.message||"操作完成";await refresh()}catch(e){alert(e.message)}finally{setTimeout(()=>{b.disabled=false;b.textContent=id==="sync"?"⟳ 同步配置":"重启 sing-box"},1800)}}
