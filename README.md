@@ -318,3 +318,48 @@ docker compose logs --tail=300
 ---
 
 **免责声明：** 本项目是 Cedar/Xboard 与 sing-box 的实验性集成适配代码。不同 Xboard fork 的 UniProxy 响应字段可能存在差异，部署者必须在自己的测试环境完成兼容性、安全性和流量统计验证。
+
+
+## 14. Windows / Linux 原生一键部署（v0.4.0）
+
+除现有 Docker Compose 方案外，Release 压缩包现提供原生运行方式：Windows x64 使用 PowerShell 安装脚本；Linux amd64 / arm64 使用 systemd 安装脚本。原生方式不需要目标机器安装 Go 或 Docker，压缩包内包含 Adapter 和带 V2Ray API 统计支持的 sing-box。
+
+### Windows 10 / 11 x64
+
+在 PowerShell 执行：
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+$script = "$env:TEMP\install-xboard-adapter.ps1"
+Invoke-WebRequest "https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install-windows.ps1" -OutFile $script
+& $script
+```
+
+默认安装到 `%LOCALAPPDATA%\XboardSingboxAdapter`，交互填写面板基础地址、Token、Node ID 和节点类型。脚本生成受当前用户与 SYSTEM ACL 保护的 `.env`，创建 `start.bat` / `stop.bat` 并启动 Adapter。管理界面为 `http://127.0.0.1:9090`。
+
+### Linux Debian / Ubuntu amd64 / arm64
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install-linux.sh -o install-linux.sh
+sudo bash install-linux.sh
+```
+
+脚本识别 CPU 架构、下载对应 Release 压缩包、交互生成权限为 0600 的 `.env`，并注册 systemd 服务。常用命令：
+
+```bash
+systemctl status xboard-singbox-adapter
+journalctl -u xboard-singbox-adapter -f
+systemctl restart xboard-singbox-adapter
+systemctl stop xboard-singbox-adapter
+```
+
+Web UI 默认只监听本机。远程查看请使用 SSH 隧道，不要直接公开 9090 端口。
+
+### 测试与验收
+
+- 安装教程：[`docs/INSTALL.md`](docs/INSTALL.md)
+- Windows / Linux 验收清单：[`docs/TESTING.md`](docs/TESTING.md)
+- Release 包提供 `SHA256SUMS`，下载后可校验文件完整性。
+- 原生部署与 Docker 部署互不覆盖；现有 `install.sh` 仍保留 Docker Compose 安装方式。
+
+注意：安装脚本不会自动创建 Xboard 节点、配置 DNS / 云防火墙或签发证书。真实协议握手、流量入账和重启恢复必须在目标 Windows / Linux 系统分别完成测试。
