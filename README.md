@@ -1,81 +1,130 @@
 # Xboard UniProxy + sing-box Adapter
 
-> Cedar2025 / Xboard 2025 初始适配实现。每台 VPS 部署一个 Adapter + sing-box 实例；适合将 VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS 分别部署在不同 VPS 的场景。
+Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
-**当前状态：实验 / 联调阶段，不是生产认证版本。** 首次使用必须先用测试节点验证面板配置映射、协议握手、流量增量入账和重启恢复。当前版本尚未实现 Xboard 设备数限制、用户限速及节点状态上报。
+> **版本：v0.2.0（实验 / 联调版本）**  
+> 本版本已完成代码构建和自动化配置生成测试，但尚未完成所有协议的真实节点握手、用户流量归属、限速 / 设备限制、节点状态上报及长期重启恢复验证。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
-## 功能概览
+- GitHub Release: https://github.com/vchan-ui/xboard-singbox-adapter/releases/tag/v0.2.0
+- 支持节点类型：VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
+- 不修改 Cedar/Xboard 面板、Nginx 配置或现有订阅入口（例如 `/s/`）。
 
-- 从 Xboard UniProxy API 拉取指定节点配置和可用用户。
-- 生成 sing-box VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC 或 AnyTLS inbound 配置（新增协议仍需真实节点联调）。
-- 使用 `sing-box check` 校验候选配置后再替换当前配置。
-- 配置变化时重启 sing-box 子进程。
-- 读取 sing-box V2Ray API 用户级统计，将 UUID 对应回 Xboard 用户 ID。
-- 以流量增量形式调用 Xboard `/push`，并保存快照，减少重启后的重复入账。
-- 不改动面板域名、Nginx 或现有 `/s/` 订阅入口。
+## 1. 功能范围
 
-## 架构
+当前实现包括：
+
+- 调用 Xboard UniProxy `config` 和 `user` API，读取当前节点配置及用户。
+- 根据节点类型生成 sing-box inbound 配置。
+- 先运行 `sing-box check` 校验候选配置，再替换配置并启动 / 重启 sing-box。
+- 启用 sing-box V2Ray API 用户级统计，并将 UUID 对应到 Xboard 用户 ID。
+- 按统计增量调用 UniProxy `push` API；本地保存统计快照，降低进程重启后重复入账的风险。
+- 每台 VPS 使用独立的 Node ID、节点类型、端口和证书配置。
+
+**当前尚未实现或尚未验证：**
+
+- Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
+- 设备数限制及在线 IP 同步尚未实现（未完整实现 `/alive`、`/alivelist`）。
+- 节点状态 / 负载上报尚未实现（`/status`）。
+- 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
+- 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
+
+## 2. 架构
 
 ```text
-Xboard / Cedar 面板
-  ├─ UniProxy config/user API
-  └─ UniProxy push API
-          ▲
-          │ HTTPS
-          ▼
-Adapter（每台 VPS 一个） ── sing-box V2Ray Stats API（仅本机 127.0.0.1）
-          │
-          └─ 生成 / 校验 sing-box 配置并管理进程
-                         │
-                         ▼
-                  sing-box inbound
+Cedar / Xboard
+  ├─ GET  /api/v1/server/UniProxy/config
+  ├─ GET  /api/v1/server/UniProxy/user
+  └─ POST /api/v1/server/UniProxy/push
+                 ▲
+                 │ HTTPS
+                 ▼
+        Adapter（每台 VPS 一个）
+                 │
+                 ├─ 生成并校验 sing-box 配置
+                 ├─ 拉取用户 / 推送流量增量
+                 └─ 本机 V2Ray Stats API（127.0.0.1:10085）
+                              │
+                              ▼
+                       sing-box inbound
 ```
 
-## 节点部署规划
+## 3. 协议支持与兼容边界
 
-| VPS | Xboard 节点协议 | `XBOARD_NODE_TYPE` | 说明 |
-|---|---|---|---|
-| VPS 01 | VLESS | `vless` | 按节点配置使用 TLS 或 Reality |
-| VPS 02 | Hysteria2 | `hysteria` | Xboard 内部类型使用 `hysteria`，协议版本设为 2 |
-| VPS 03 | Trojan | `trojan` | 配置域名、端口及有效 TLS 证书 |
-| VPS 04 | SOCKS5 | `socks` | 使用 Cedar 用户 UUID 作为用户名和密码 |
-| VPS 05 | Shadowsocks | `shadowsocks` | 按 Cedar cipher 与 server_key 派生用户密码 |
-| VPS 06 | VMess | `vmess` | 按 Cedar TLS 与 network 设置生成 inbound |
-| VPS 07 | TUIC | `tuic` | 使用 UUID/密码认证及 TLS |
-| VPS 08 | AnyTLS | `anytls` | 使用 UUID 密码认证及 TLS |
+| Xboard 节点类型 | `XBOARD_NODE_TYPE` | 当前配置生成范围 / 注意事项 |
+|---|---|---|
+| VLESS | `vless` | TCP；WebSocket、gRPC、HTTPUpgrade；TLS / Reality 按面板返回配置生成 |
+| Trojan | `trojan` | TCP 及已实现的传输层；使用节点 TLS 证书 |
+| Hysteria2 | `hysteria` | Xboard 内部类型为 `hysteria`，且 `version` 必须为 `2` |
+| SOCKS5 | `socks` | 用户 UUID 同时作为 username 和 password；不支持 SOCKS inbound TLS |
+| Shadowsocks | `shadowsocks` | 按 Cedar cipher 生成用户密码；2022 cipher 需要 `server_key` |
+| VMess | `vmess` | TCP（无 header 混淆）、WebSocket、gRPC、HTTPUpgrade；TLS 参数需核对 |
+| TUIC | `tuic` | UUID / password 用户认证；要求有效的 TLS server name |
+| AnyTLS | `anytls` | UUID 密码认证；要求有效的 TLS server name |
 
-每台 VPS 使用自己对应的 Node ID、监听端口和证书。不要把三个节点配置混用。
+### 传输层
 
-## 前置条件
+当前适配器实现的非 TCP transport 映射为：
 
-- Debian 12/13 或 Ubuntu 22.04/24.04（其他系统需自行验证）。
-- 已安装 Docker Engine 和 Docker Compose Plugin（`docker compose version` 可正常执行）。
-- VPS 能通过 HTTPS 访问 Xboard API。
-- 已在 Xboard 创建对应节点，并记录该节点 ID。
-- TLS 类节点已准备好匹配节点域名的证书和私钥。
-- 已确认节点协议、端口、传输层及 TLS/Reality 参数。
+- WebSocket（`ws`）
+- gRPC（`grpc`）
+- HTTPUpgrade（`httpupgrade`）
 
-> 本项目不负责申请证书、开放云厂商安全组端口或修改系统防火墙。请只开放节点实际需要的端口；统计 API 默认绑定 `127.0.0.1:10085`，不得暴露到公网。
+TCP 是默认传输。Cedar TCP header 混淆、H2、XHTTP 等当前不在支持范围内；遇到不支持的设置时，适配器应返回错误，不应假装配置成功。不同 Cedar/Xboard 分支的 `networkSettings` 字段结构可能不同，部署前应以实际 UniProxy config API 返回值为准。
 
-## 一键安装
+### 协议专项限制
 
-### 1. 安装 Docker
+- **SOCKS5**：使用用户 UUID 作为用户名和密码。sing-box SOCKS inbound 没有本适配器可用的 TLS 配置项；若 Cedar 节点启用了 TLS，适配器会拒绝该配置，请在测试节点关闭 TLS。
+- **Shadowsocks**：普通 cipher 使用用户 UUID 作为用户密码。Shadowsocks 2022 cipher 需要 Cedar API 返回 `server_key`；若字段缺失会拒绝启动。Cedar 配置服务端 plugin 时当前会拒绝启动，因为当前 sing-box inbound 映射没有实现该 plugin 配置。
+- **VMess**：支持范围如上表。TCP header 混淆、H2、XHTTP 等配置不支持；不要将其误认为完整兼容所有 VMess 传输方式。
+- **TUIC / AnyTLS**：必须提供可用的 TLS server name，并在 VPS 上放置与节点域名匹配的证书和私钥。
+- **VLESS Reality**：Reality 私钥及 handshake 等参数必须与 Cedar 返回字段一致。Reality 私钥不是 TLS 证书私钥，不能混用。
 
-如果 VPS 尚未安装 Docker，请先按照 Docker 官方文档安装 Docker Engine 和 Compose Plugin：
+## 4. 部署前准备
 
-- https://docs.docker.com/engine/install/
-- https://docs.docker.com/compose/install/linux/
+### 系统要求
 
-确认：
+- Debian 12 / 13 或 Ubuntu 22.04 / 24.04（其他发行版需自行验证）。
+- Docker Engine 与 Docker Compose Plugin。
+- VPS 能通过 HTTPS 访问 Cedar / Xboard UniProxy API。
+- 已在面板创建节点，并准备好该节点的 Node ID、节点类型、监听端口及传输层配置。
+- TLS 节点已准备匹配域名的证书和私钥。
+
+检查 Docker：
 
 ```bash
 docker --version
 docker compose version
 ```
 
-### 2. 执行一键部署脚本
+### 节点规划示例
 
-在每台 VPS 分别执行一次。把下面命令中的仓库地址替换成你自己的仓库地址（如果 Fork 到其他账号）：
+每个协议节点可以放在独立 VPS。以下仅为部署规划示例，不要求一次创建全部节点。
+
+| 示例 VPS | 面板节点 | `XBOARD_NODE_TYPE` |
+|---|---|---|
+| VPS 01 | VLESS | `vless` |
+| VPS 02 | Hysteria2 | `hysteria` |
+| VPS 03 | Trojan | `trojan` |
+| VPS 04 | SOCKS5 | `socks` |
+| VPS 05 | Shadowsocks | `shadowsocks` |
+| VPS 06 | VMess | `vmess` |
+| VPS 07 | TUIC | `tuic` |
+| VPS 08 | AnyTLS | `anytls` |
+
+每台 VPS 只填写自己对应的 Node ID 和节点类型，不要把不同节点的配置混用。首次测试建议只绑定测试用户组。
+
+## 5. 一键安装
+
+### 第一步：安装 Docker
+
+如果系统尚未安装 Docker，请按 Docker 官方文档安装：
+
+- Docker Engine: https://docs.docker.com/engine/install/
+- Docker Compose Plugin: https://docs.docker.com/compose/install/linux/
+
+### 第二步：下载并运行安装脚本
+
+在每台 VPS 分别执行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install.sh -o install.sh
@@ -84,34 +133,34 @@ sudo bash install.sh
 
 脚本会交互式询问：
 
-1. Xboard 面板基础地址，例如 `https://panel.example.com`（不要在末尾追加 `/api/v1/server/UniProxy`）。
-2. `server_token`（输入时不回显）。
-3. 当前 VPS 对应的 Xboard Node ID。
-4. 节点类型：`vless`、`trojan` 或 `hysteria`。
+1. **Xboard 面板基础地址**：例如 `https://panel.example.com`，只填写面板基础 URL，不要附加 `/api/v1/server/UniProxy`。
+2. **server_token**：输入时不回显。
+3. **Node ID**：填写当前 VPS 对应的 Cedar/Xboard 节点 ID。
+4. **节点类型**：从 `vless`、`trojan`、`hysteria`、`socks`、`shadowsocks`、`vmess`、`tuic`、`anytls` 中选择。
 
-随后下载项目、生成权限为 `600` 的 `.env`、构建镜像并启动服务。首次构建需要下载依赖，耗时取决于 VPS 网络和 CPU。
+脚本会下载 main 分支代码、创建 `/opt/xboard-singbox-adapter`、生成权限为 `600` 的 `.env`，并执行 Docker Compose 构建和启动。若目录中已有 `.env`，脚本不会覆盖它。
 
-**安全提醒：** 不要把 `.env`、`server_token`、TLS 私钥或 Reality 私钥提交到 GitHub。请勿在聊天中发送这些机密。
+> 安装脚本要求先安装 Docker 和 Docker Compose Plugin。首次构建需要下载依赖，耗时取决于 VPS 网络和 CPU。
 
-### 3. 放置 TLS 证书
+### 第三步：放置证书（TLS 节点）
 
-Trojan、Hysteria2 及使用 TLS 的 VLESS 需要证书。默认路径：
+默认宿主机证书目录：
 
 ```text
 /opt/xboard-singbox-adapter/certs/fullchain.pem
 /opt/xboard-singbox-adapter/certs/privkey.pem
 ```
 
-将证书放入对应 VPS 的 `certs/` 目录，并限制私钥权限。默认 `.env` 中的容器内路径为：
+默认容器内路径：
 
 ```dotenv
 TLS_CERT_FILE=/etc/xboard/certs/fullchain.pem
 TLS_KEY_FILE=/etc/xboard/certs/privkey.pem
 ```
 
-如果使用 VLESS Reality，按当前 Xboard fork 返回的 Reality 字段配置；不要把 TLS 证书路径和 Reality 私钥混为一谈。
+将匹配节点域名的证书和私钥放入对应目录，并限制私钥文件权限。VLESS Reality 使用的是 Reality 参数，不要把 Reality 私钥当作 TLS 证书私钥。
 
-### 4. 检查运行状态
+### 第四步：检查服务
 
 ```bash
 cd /opt/xboard-singbox-adapter
@@ -119,115 +168,128 @@ docker compose ps
 docker compose logs -f --tail=200
 ```
 
-查看 Adapter 日志中是否成功拉取 config/user、生成配置并启动 sing-box。再使用测试账号进行一次小流量测试，确认 Xboard 流量统计有增量。
+检查 Adapter 是否成功获取 config / user、生成配置、通过 `sing-box check` 并启动 sing-box。再使用测试账号进行真实连接和小流量测试，确认面板有正确的流量增量。
 
-## 手动配置 / 修改节点
+## 6. 环境变量
 
-安装后配置文件位于：
+安装目录：`/opt/xboard-singbox-adapter`。示例配置见 [`.env.example`](.env.example)。
 
-```text
-/opt/xboard-singbox-adapter/.env
-```
-
-主要字段：
-
-| 变量 | 用途 |
+| 变量 | 说明 |
 |---|---|
 | `XBOARD_BASE_URL` | 面板基础 URL，不带 UniProxy API 路径 |
 | `XBOARD_SERVER_TOKEN` | Xboard 服务端 Token，必须保密 |
 | `XBOARD_NODE_ID` | 当前 VPS 对应节点 ID |
-| `XBOARD_NODE_TYPE` | `vless` / `trojan` / `hysteria` |
-| `POLL_SECONDS` | 配置与用户轮询间隔，默认 60 秒 |
-| `TLS_CERT_FILE` | 容器内证书路径 |
-| `TLS_KEY_FILE` | 容器内私钥路径 |
-| `SINGBOX_STATS_ADDR` | 本机统计 API 地址，默认 `127.0.0.1:10085` |
+| `XBOARD_NODE_TYPE` | `vless` / `trojan` / `hysteria` / `socks` / `shadowsocks` / `vmess` / `tuic` / `anytls` |
+| `POLL_SECONDS` | Adapter 配置与用户轮询间隔，默认 60 秒，最小接受值为 10 秒 |
+| `SINGBOX_BIN` | sing-box 可执行文件路径 |
+| `SINGBOX_CONFIG_PATH` | sing-box 配置文件路径 |
+| `SINGBOX_STATS_ADDR` | V2Ray Stats API 地址，默认 `127.0.0.1:10085` |
+| `STATE_PATH` | 本地流量统计快照路径 |
+| `TLS_CERT_FILE` | 容器内 TLS 证书路径 |
+| `TLS_KEY_FILE` | 容器内 TLS 私钥路径 |
 
-修改 `.env` 后执行：
+修改 `.env` 后重建：
 
 ```bash
 cd /opt/xboard-singbox-adapter
 docker compose up -d --build
 ```
 
-## 更新、重启与卸载
+## 7. 更新、重启与卸载
+
+查看日志：
 
 ```bash
-# 查看日志
+cd /opt/xboard-singbox-adapter
 docker compose logs -f --tail=200
+```
 
-# 重启
+重启：
+
+```bash
 docker compose restart
+```
 
-# 停止并删除容器（保留本地 .env、证书和 state 文件）
+停止容器（保留本地配置、证书和状态文件）：
+
+```bash
 docker compose down
 ```
 
-更新代码时先备份 `.env`、`state/` 和 `certs/`，再下载新版本覆盖程序文件并重新构建。不要删除 `state/`，否则可能丢失流量计数快照，造成重复入账风险。
+更新前先备份 `.env`、`state/` 和 `certs/`。不要随意删除 `state/`，否则可能丢失流量计数快照并增加重复入账风险。安装脚本检测到已有 `.env` 时不会覆盖，因此升级后应自行核对新增或变化的环境变量。
 
 彻底卸载前先停止容器；确认不再需要本地配置、证书和流量快照后，再手动删除 `/opt/xboard-singbox-adapter`。
 
-## Xboard 节点创建提示
+## 8. 建议的联调验收顺序
 
-1. 在 Cedar/Xboard 后台创建所需协议节点；当前适配器支持 VLESS、Hysteria2、Trojan、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
-2. 为每个节点指定独立端口、用户组和协议参数。
-3. Hysteria2 节点在面板内部类型选 Hysteria，并将协议版本设置为 `2`。
-4. 记录每个节点的 Node ID。
-5. 在对应 VPS 执行安装脚本，填写该 VPS 对应的 Node ID 和类型。
-6. 先只绑定测试用户组，完成握手与流量入账测试后再扩大范围。
+建议一次只验证一种协议、一台 VPS：
 
-## 新增协议的当前兼容边界
+1. 在 Cedar/Xboard 创建独立测试节点，确认协议类型、端口、用户组及传输层设置。
+2. 记录 Node ID，在对应 VPS 安装 Adapter。
+3. 检查日志中的 API 拉取、配置生成、`sing-box check` 和进程启动结果。
+4. 用测试账号导入 / 连接节点，验证真实协议握手。
+5. 产生少量上传和下载流量，核对 Xboard 对应用户的流量增量。
+6. 重启 Adapter / sing-box，再次产生流量，检查是否重复入账或漏记。
+7. 对 TLS、传输层、多个用户和多协议分别重复测试。
+8. 只有在验收通过后，才考虑扩大到真实用户。
 
-- **SOCKS5**：使用 Cedar 用户 UUID 作为 username/password；若节点启用了 TLS，适配器会明确报错，因为 sing-box SOCKS inbound 没有 TLS 配置字段。
-- **Shadowsocks**：支持按 Cedar cipher 生成用户列表；2022 cipher 依赖 UniProxy 返回的 `server_key`。当前 Cedar 的 `buildNodeConfig()` 对 `2022-blake3-chacha20-poly1305` 没有填充 `server_key`，因此该组合会被拒绝。Cedar 配置了服务端 plugin 时也会拒绝启动，因为 sing-box inbound 不提供对应的 plugin 字段。
-- **VMess**：TCP（无 HTTP header 混淆）、WebSocket、gRPC、HTTPUpgrade 进入适配器映射范围；Cedar TCP header、H2、XHTTP 等配置当前不支持，会返回错误而不是静默忽略。
-- **TUIC / AnyTLS**：按 Cedar 用户 UUID 生成认证信息，并使用节点 TLS 证书；必须提供有效的 `tls_settings.server_name`。
-- **统计**：配置生成测试不等于已验证真实协议的 V2Ray API 用户级流量归属。每种协议仍需用测试账号验证流量能否按 UUID 归属并正确调用 `/push`。
+**CI 构建成功仅代表代码可构建及自动化测试通过，不代表上述联调步骤已经完成。**
 
-## 当前实现边界
+## 9. UniProxy API
 
-1. **用户限速未实现：** Xboard API 返回 `speed_limit`，但当前 Adapter 没有对 sing-box 做 per-user 带宽整形。不要假定面板限速已生效。
-2. **设备数限制未实现：** 设备限制依赖在线 IP 数据；当前版本没有实现 `/alive` 与 `/alivelist` 的完整上报/同步，不会伪造在线 IP。
-3. **节点状态上报未实现：** 当前版本尚未实现 `/status` 负载上报。
-4. **传输层需核对：** 初版支持 TCP（默认）、WebSocket、gRPC、HTTPUpgrade。不同 Cedar/Xboard fork 的 `networkSettings` 结构可能不同，启用非 TCP 前必须对照实际 API 返回值。
-5. **TLS / Reality 需联调：** 不同版本的 `tls_settings` 字段可能不同，必须在测试节点上检查生成的配置和 `sing-box check` 结果。
-6. **版本固定：** Dockerfile 当前固定使用 sing-box `v1.12.0` 作为测试基线，不代表最新版本；升级前必须回归测试。
-7. **构建验证状态：** 新增协议的代码与自动化配置测试处于开发分支验证阶段；CI 构建成功不等于真实协议握手、用户级流量统计和重启恢复已通过。首次部署必须先用测试节点联调，不要直接用于正式用户。
-
-## Xboard UniProxy API 使用
+当前 Adapter 使用以下接口：
 
 - `GET /api/v1/server/UniProxy/config`
 - `GET /api/v1/server/UniProxy/user`
 - `POST /api/v1/server/UniProxy/push`
 
-`push` 请求体为用户流量增量 map，值为 `[upload_bytes, download_bytes]`。认证字段通过 query 传递，避免破坏 Xboard 对 POST body 的流量 map 解析。
+`push` 使用用户 ID 对应的流量增量 map，流量值为 `[upload_bytes, download_bytes]`。请求认证参数包含 `token`、`node_id` 和 `node_type`。具体字段应以正在使用的 Cedar/Xboard fork 的 API 实际响应为准。
 
-## 故障排查
+## 10. 故障排查
 
 ### 容器反复重启
 
 ```bash
+cd /opt/xboard-singbox-adapter
 docker compose logs --tail=300
 ```
 
-检查面板地址、Node ID、节点类型、Token 是否正确；不要把 Token 粘贴到公开 Issue。
+核对面板基础地址、Node ID、节点类型和 Token。不要把 Token 粘贴到公开 Issue 或聊天记录。
 
 ### sing-box 配置校验失败
 
-查看日志中生成配置及 `sing-box check` 错误。优先核对节点协议类型、端口、TLS/Reality 字段、证书路径和非 TCP `networkSettings`。
+检查日志中的错误信息，重点核对：
+
+- 节点类型与 `XBOARD_NODE_TYPE` 是否一致；
+- 端口、TLS / Reality 参数和证书路径是否正确；
+- 非 TCP transport 的 Cedar `networkSettings` 是否符合当前映射；
+- SOCKS5 是否错误开启 TLS；
+- Shadowsocks 2022 是否缺少 `server_key`，或启用了暂不支持的 plugin。
 
 ### 节点无法连接
 
-核对 VPS 防火墙与云安全组是否放行节点端口、DNS 是否指向该 VPS、证书域名是否匹配，以及面板节点参数是否与服务端一致。
+检查 DNS 是否指向当前 VPS、云安全组和系统防火墙是否放行节点端口、证书域名是否匹配，以及客户端配置与面板节点参数是否一致。
 
 ### 流量没有入账
 
-确认 sing-box V2Ray API 只监听本机 `127.0.0.1:10085`、用户 UUID 与面板用户一致，并检查 `/push` 请求错误。不要手动重置 `state/state.json`，除非已理解可能发生重复入账的后果。
+确认 sing-box V2Ray API 仅监听本机 `127.0.0.1:10085`，检查用户 UUID 与 Xboard 用户是否匹配，并查看 Adapter 日志中的 `push` 请求错误。不要在不了解后果时手动重置 `state/state.json`。
 
-## 反馈问题时请提供
+## 11. 安全注意事项
 
-- Cedar/Xboard 的准确版本 / commit；
-- 脱敏后的节点配置页面截图；
-- `docker compose logs --tail=200`（先删除 Token、UUID、域名私钥等敏感内容）；
-- sing-box 配置校验错误文本。
+- 不要将 `.env`、`server_token`、TLS 私钥、Reality 私钥或真实用户 UUID 提交到 GitHub。
+- 不要将 sing-box Stats API（默认 `127.0.0.1:10085`）暴露到公网。
+- 只开放节点实际需要的端口；本项目不会自动配置云厂商安全组或系统防火墙。
+- 不要在公开 Issue 上传未脱敏日志、完整配置或包含用户凭据的截图。
+- 首次部署使用测试节点和测试账号，确认真实连接及流量入账后再扩大使用范围。
 
-**不要提交 `.env`、证书私钥、Reality 私钥、用户真实 UUID 或 `server_token`。**
+## 12. 反馈问题时请提供
+
+- Cedar/Xboard 的准确版本或 commit；
+- 脱敏后的节点配置截图；
+- `docker compose logs --tail=200`（删除 Token、UUID、私钥等敏感信息）；
+- sing-box 配置校验错误文本；
+- 出问题的协议类型、transport 类型及复现步骤。
+
+---
+
+**免责声明：** 本项目是 Cedar/Xboard 与 sing-box 的实验性集成适配代码。不同 Xboard fork 的 UniProxy 响应字段可能存在差异，部署者必须在自己的测试环境完成兼容性、安全性和流量统计验证。
