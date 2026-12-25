@@ -125,11 +125,12 @@ func startWeb(a *Adapter) error {
 		a.syncMu.Lock()
 		defer a.syncMu.Unlock()
 		a.mu.Lock()
+		a.manualStopped = false
 		child := a.child
 		a.mu.Unlock()
 		if child != nil && child.Process != nil {
 			if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()}); return
+				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": redactSecrets(err.Error())}); return
 			}
 			deadline := time.Now().Add(3*time.Second)
 			for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50*time.Millisecond) }
