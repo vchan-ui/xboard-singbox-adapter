@@ -26,7 +26,7 @@ fi
 
 printf '%s\n' "Xboard + sing-box Adapter 安装程序" \
   "每台 VPS 只部署一个实例；三台 VPS 分别执行本脚本。" \
-  "支持节点类型：VLESS / Trojan / Hysteria2（Xboard 内部类型 hysteria）。" \
+  "支持节点类型：VLESS / Trojan / Hysteria2 / SOCKS5 / Shadowsocks / VMess / TUIC / AnyTLS。" \
   "本脚本不会修改现有 Nginx、Xboard 面板或 /s/ 订阅配置。"
 
 read -r -p "Xboard 面板基础地址（例如 https://panel.example.com）: " PANEL_URL
@@ -36,11 +36,11 @@ printf '\n'
 [[ -n "$SERVER_TOKEN" ]] || fail "server_token 不能为空。"
 read -r -p "当前 VPS 对应的 Xboard Node ID: " NODE_ID
 [[ -n "$NODE_ID" && "$NODE_ID" != *[[:space:]]* ]] || fail "Node ID 不能为空且不能包含空格。"
-read -r -p "节点类型 [vless/trojan/hysteria]: " NODE_TYPE
+read -r -p "节点类型 [vless/trojan/hysteria/socks/shadowsocks/vmess/tuic/anytls]: " NODE_TYPE
 NODE_TYPE="${NODE_TYPE,,}"
 case "$NODE_TYPE" in
-  vless|trojan|hysteria) ;;
-  *) fail "节点类型只能是 vless、trojan 或 hysteria。Hysteria2 请填写 hysteria。" ;;
+  vless|trojan|hysteria|socks|shadowsocks|vmess|tuic|anytls) ;;
+  *) fail "节点类型不受支持。Hysteria2 请填写 hysteria。" ;;
 esac
 
 mkdir -p "$(dirname "$INSTALL_DIR")"
@@ -83,8 +83,8 @@ fi
 
 if [[ "$NODE_TYPE" == "vless" ]]; then
   log "VLESS：请确认 Xboard 节点的 TLS/Reality 设置与该 VPS 实际配置一致。"
-else
-  log "TLS 节点：请将证书和私钥分别放入 ${INSTALL_DIR}/certs/fullchain.pem 与 privkey.pem。"
+elif [[ "$NODE_TYPE" == "trojan" || "$NODE_TYPE" == "hysteria" || "$NODE_TYPE" == "tuic" || "$NODE_TYPE" == "anytls" || "$NODE_TYPE" == "vmess" ]]; then
+  log "如果节点启用了 TLS，请将匹配的证书和私钥放入 ${INSTALL_DIR}/certs/fullchain.pem 与 privkey.pem。"
 fi
 
 cd "$INSTALL_DIR"
