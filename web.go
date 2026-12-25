@@ -22,11 +22,17 @@ type logRing struct {
 	mu sync.Mutex
 	lines []string
 }
+func redactSecrets(value string) string {
+	if token := os.Getenv("XBOARD_SERVER_TOKEN"); token != "" { value = strings.ReplaceAll(value, token, "[REDACTED]") }
+	return value
+}
+
 func (r *logRing) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
 		if line == "" { continue }
+		line = redactSecrets(line)
 		r.lines = append(r.lines, line)
 		if len(r.lines) > 300 { r.lines = r.lines[len(r.lines)-300:] }
 	}
@@ -69,7 +75,7 @@ func startWeb(a *Adapter) error {
 			"panel": a.cfg.BaseURL, "listen_port": a.config.ServerPort,
 			"users": len(a.users), "poll_seconds": a.cfg.PollSeconds,
 			"stats_addr": a.cfg.StatsAddr, "last_sync": a.lastSync,
-			"last_error": a.lastError, "web_addr": addr,
+			"last_error": redactSecrets(a.lastError), "web_addr": addr,
 		}
 		a.mu.Unlock()
 		writeJSON(w, status)
@@ -82,7 +88,7 @@ func startWeb(a *Adapter) error {
 		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
 		if err := a.syncOnce(); err != nil {
 			a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock()
-			writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+			writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "error": redactSecrets(err.Error())})
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true, "message": "配置同步完成"})
