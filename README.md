@@ -175,6 +175,14 @@ docker compose down
 5. 在对应 VPS 执行安装脚本，填写该 VPS 对应的 Node ID 和类型。
 6. 先只绑定测试用户组，完成握手与流量入账测试后再扩大范围。
 
+## 新增协议的当前兼容边界
+
+- **SOCKS5**：使用 Cedar 用户 UUID 作为 username/password；若节点启用了 TLS，适配器会明确报错，因为 sing-box SOCKS inbound 没有 TLS 配置字段。
+- **Shadowsocks**：支持按 Cedar cipher 生成用户列表；2022 cipher 依赖 UniProxy 返回的 `server_key`。当前 Cedar 的 `buildNodeConfig()` 对 `2022-blake3-chacha20-poly1305` 没有填充 `server_key`，因此该组合会被拒绝。Cedar 配置了服务端 plugin 时也会拒绝启动，因为 sing-box inbound 不提供对应的 plugin 字段。
+- **VMess**：TCP（无 HTTP header 混淆）、WebSocket、gRPC、HTTPUpgrade 进入适配器映射范围；Cedar TCP header、H2、XHTTP 等配置当前不支持，会返回错误而不是静默忽略。
+- **TUIC / AnyTLS**：按 Cedar 用户 UUID 生成认证信息，并使用节点 TLS 证书；必须提供有效的 `tls_settings.server_name`。
+- **统计**：配置生成测试不等于已验证真实协议的 V2Ray API 用户级流量归属。每种协议仍需用测试账号验证流量能否按 UUID 归属并正确调用 `/push`。
+
 ## 当前实现边界
 
 1. **用户限速未实现：** Xboard API 返回 `speed_limit`，但当前 Adapter 没有对 sing-box 做 per-user 带宽整形。不要假定面板限速已生效。
