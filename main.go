@@ -519,10 +519,10 @@ func (a *Adapter) installConfig(data []byte) error {
 	child := a.child
 	a.mu.Unlock()
 	if child != nil && child.Process != nil {
-		_ = child.Process.Kill()
-		a.mu.Lock()
-		if a.child == child { a.child = nil }
-		a.mu.Unlock()
+		if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) { return err }
+		deadline := time.Now().Add(3 * time.Second)
+		for a.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(50 * time.Millisecond) }
+		if a.isSingBoxRunning() { return errors.New("timed out waiting for previous sing-box process to exit") }
 	}
 	return a.startSingBox()
 }
