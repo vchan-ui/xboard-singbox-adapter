@@ -2,7 +2,7 @@
 
 Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
-> **当前版本：v0.4.0（含 Web UI 与节点资源状态上报；实验 / 联调版本）**  
+> **当前版本：v0.5.0（含 Web UI、节点资源状态上报及 Windows / Linux 原生安装包；实验 / 联调版本）**  
 > 本版本新增了系统资源采集和 UniProxy `/status` 上报代码，但尚未在真实 Cedar/Xboard 测试节点验证面板端实际接收；所有协议的真实节点握手、用户流量归属、限速 / 设备限制及长期重启恢复仍需联调。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
 - v0.4.0 保留 CLI 启动方式，提供嵌入式 Web 管理界面与跨平台系统资源监控。
@@ -199,7 +199,7 @@ cd /opt/xboard-singbox-adapter
 docker compose up -d --build
 ```
 
-## 7. Web UI 管理界面（v0.4.0）
+## 7. Web UI 管理界面（v0.5.0）
 
 启动 Adapter 后，浏览器管理界面默认地址为 `http://127.0.0.1:9090`。在 Docker Compose 的 `network_mode: host` 模式下，页面由宿主机网络直接提供。远程管理建议通过 SSH 隧道访问：
 
@@ -320,9 +320,9 @@ docker compose logs --tail=300
 **免责声明：** 本项目是 Cedar/Xboard 与 sing-box 的实验性集成适配代码。不同 Xboard fork 的 UniProxy 响应字段可能存在差异，部署者必须在自己的测试环境完成兼容性、安全性和流量统计验证。
 
 
-## 14. Windows / Linux 原生一键部署（后续 Release）
+## 14. Windows / Linux 原生一键部署（v0.5.0 起）
 
-除现有 Docker Compose 方案外，仓库新增原生部署路径：Windows x64 使用 PowerShell 安装脚本；Linux amd64 / arm64 使用 systemd 安装脚本。原生方式不需要目标机器安装 Go 或 Docker。v0.4.0 已发布的压缩包不含这些新增脚本；脚本和打包清单合并后，需由后续 Release（计划 v0.5.0）重新生成完整安装包。
+除现有 Docker Compose 方案外，v0.5.0 提供原生部署路径：Windows x64 使用 PowerShell 安装脚本；Linux amd64 / arm64 使用 systemd 安装脚本。原生方式不需要目标机器安装 Go 或 Docker。v0.5.0 Release 已将对应平台安装脚本和文档打入发行包。
 
 ### Windows 10 / 11 x64
 
