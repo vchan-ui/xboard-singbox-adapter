@@ -77,6 +77,11 @@ type Counters struct {
 	Up   int64 `json:"up"`
 	Down int64 `json:"down"`
 }
+type TrafficSample struct {
+	At int64 `json:"at"`
+	Up int64 `json:"up"`
+	Down int64 `json:"down"`
+}
 
 type Adapter struct {
 	cfg            Settings
@@ -92,6 +97,7 @@ type Adapter struct {
 	lastSync       time.Time
 	lastError      string
 	manualStopped  bool
+	trafficHistory []TrafficSample
 }
 
 func env(k, def string) string {
@@ -592,6 +598,7 @@ func (a *Adapter) collectAndPush() error {
 		ids[u.UUID] = u.ID
 	}
 	payload := map[string][2]int64{}
+	var sampleUp, sampleDown int64
 	next := State{Last: map[string]Counters{}}
 	for uuid, cur := range byUUID {
 		if _, ok := ids[uuid]; !ok {
@@ -606,6 +613,8 @@ func (a *Adapter) collectAndPush() error {
 		if down < 0 {
 			down = cur.Down
 		}
+		sampleUp += up
+		sampleDown += down
 		if up > 0 || down > 0 {
 			payload[strconv.FormatInt(ids[uuid], 10)] = [2]int64{up, down}
 		}
@@ -619,6 +628,10 @@ func (a *Adapter) collectAndPush() error {
 	a.mu.Lock()
 	a.state = next
 	err = a.saveState()
+	if err == nil {
+		a.trafficHistory = append(a.trafficHistory, TrafficSample{At: time.Now().UnixMilli(), Up: sampleUp, Down: sampleDown})
+		if len(a.trafficHistory) > 60 { a.trafficHistory = a.trafficHistory[len(a.trafficHistory)-60:] }
+	}
 	a.mu.Unlock()
 	return err
 }
