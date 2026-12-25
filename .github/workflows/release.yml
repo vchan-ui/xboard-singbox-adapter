@@ -71,14 +71,25 @@ jobs:
           cd /tmp/sing-box
           go build -tags with_v2ray_api -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
 
-      - name: Add configuration examples
+      - name: Validate Linux installer shell syntax
+        if: matrix.goos == 'linux'
+        run: bash -n install-linux.sh
+
+      - name: Add configuration examples and package
         run: |
           cp README.md .env.example docker-compose.yml Dockerfile dist/${{ matrix.target }}/
+          mkdir -p dist/${{ matrix.target }}/docs
+          cp docs/INSTALL.md docs/TESTING.md dist/${{ matrix.target }}/docs/
+          if [ "${{ matrix.goos }}" = "windows" ]; then cp install-windows.ps1 dist/${{ matrix.target }}/; fi
+          if [ "${{ matrix.goos }}" = "linux" ]; then cp install-linux.sh dist/${{ matrix.target }}/; chmod +x dist/${{ matrix.target }}/install-linux.sh; fi
           if [ "${{ matrix.archive }}" = "tar.gz" ]; then
             tar -czf dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz -C dist/${{ matrix.target }} .
+            python3 -c 'import tarfile,sys; names=tarfile.open(sys.argv[1]).getnames(); required=["xboard-adapter","sing-box",".env.example","docs/INSTALL.md","docs/TESTING.md","install-linux.sh"]; missing=[x for x in required if not any(n == x or n.endswith("/"+x) for n in names)]; assert not missing, f"archive missing: {missing}"' "dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz"
           else
             cd dist/${{ matrix.target }}
             zip -q -r "../xboard-singbox-adapter-${{ matrix.target }}.zip" .
+            cd ../..
+            python3 -c 'import zipfile,sys; names=zipfile.ZipFile(sys.argv[1]).namelist(); required=["xboard-adapter.exe","sing-box.exe",".env.example","docs/INSTALL.md","docs/TESTING.md","install-windows.ps1"]; missing=[x for x in required if not any(n == x or n.endswith("/"+x) for n in names)]; assert not missing, f"archive missing: {missing}"' "dist/xboard-singbox-adapter-${{ matrix.target }}.zip"
           fi
 
       - name: Upload build artifact
@@ -89,10 +100,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  validate-windows-installer:
+    name: Validate Windows installer script
+    runs-on: windows-latest
+    steps:
+      - name: Checkout adapter
+        uses: actions/checkout@v4
+      - name: Parse PowerShell installer
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "install-windows.ps1"), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List
+            exit 1
+          }
+          Write-Host "install-windows.ps1 syntax OK"
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, validate-windows-installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,6 +132,11 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2

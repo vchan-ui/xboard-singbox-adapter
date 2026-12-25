@@ -1,0 +1,60 @@
+# Windows / Linux 平台部署验收测试
+
+本文用于验证原生安装包和安装流程。CI 编译通过不等于目标操作系统真实运行验收通过。v0.4.0 已发布包只有 Adapter 与 sing-box 二进制及配置/文档文件；本次新增安装脚本和打包清单将在合并后随下一次 Release（计划 v0.5.0）进入发行包。当前可先通过仓库脚本安装 v0.4.0 二进制进行联调。
+
+## 1. 测试前提
+
+- 使用独立 Cedar/Xboard 测试节点和测试账号。
+- 每次只测一种协议、一个节点；先从 VLESS TCP 开始。
+- 准备节点端口、防火墙规则、域名解析和 TLS 证书（如适用）。
+- 不要把 Token、UUID、私钥或完整 .env 上传到 Issue。
+
+## 2. Windows 10 / 11 x64
+
+1. 解压 Release ZIP，确认包含 `xboard-adapter.exe`、`sing-box.exe`、`.env.example`、README 和部署脚本。
+2. 执行 PowerShell 安装脚本，完成交互式配置。
+3. 确认 `.env` ACL 仅允许当前用户和 SYSTEM 读取。
+4. 启动后打开 `http://127.0.0.1:9090`。
+5. 检查 Adapter 版本、Node ID、节点类型、CPU / 内存 / Swap / 磁盘指标和日志。
+6. 检查日志中 config / user 拉取、配置校验和 sing-box 启动结果。
+7. 用测试客户端连接节点，产生少量上下行流量，核对面板用户流量。
+8. 分别重启 Adapter 和 Windows，检查状态快照、启动行为及流量增量。
+
+PowerShell 快速检查：
+
+```powershell
+Get-Process xboard-adapter, sing-box -ErrorAction SilentlyContinue
+Test-NetConnection 127.0.0.1 -Port 9090
+Invoke-RestMethod http://127.0.0.1:9090/api/status
+```
+
+## 3. Linux amd64 / arm64
+
+1. 确认 `uname -m` 与安装包架构匹配。
+2. 运行 `install-linux.sh`，检查 systemd 服务已启用。
+3. 执行 `systemctl status xboard-singbox-adapter`。
+4. 执行 `journalctl -u xboard-singbox-adapter -n 200 --no-pager`。
+5. 通过 SSH 隧道打开 Web UI：`ssh -L 9090:127.0.0.1:9090 user@SERVER`。
+6. 重复节点配置拉取、连接、流量入账和重启测试。
+
+## 4. 验收记录表
+
+| 项目 | 预期结果 | 结果 |
+|---|---|---|
+| 安装包完整性 | 两个可执行文件和说明文档存在 | 待测 |
+| Adapter 启动 | 进程持续运行，无立即退出 | 待测 |
+| Web UI | 本机 9090 可访问 | 待测 |
+| 资源监控 | CPU / 内存 / Swap / 磁盘显示有效值 | 待测 |
+| 面板 API | config / user 拉取成功 | 待测 |
+| sing-box | 配置检查通过且进程正常 | 待测 |
+| 协议握手 | 测试客户端成功连接 | 待测 |
+| 流量回传 | 测试用户流量增量正确 | 待测 |
+| 重启恢复 | Adapter / sing-box 重启后恢复 | 待测 |
+| 安全 | Web UI 仅本机监听，凭据未泄露 | 待测 |
+
+## 5. 已知限制
+
+- Windows / Linux 安装脚本只负责部署与启动，不会自动创建面板节点、配置 DNS / 云防火墙或签发 TLS 证书。
+- Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
+- SOCKS5 节点当前不支持 inbound TLS；Shadowsocks plugin、部分 VMess 传输、在线 IP / 设备限制、用户级限速仍不在完整支持范围。
+- 真实协议握手和 Cedar/Xboard 流量入账必须在目标系统分别验收。

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -131,8 +132,43 @@ func supportedNodeType(t string) bool {
 	}
 }
 
+// loadDotEnv reads a simple KEY=VALUE file from the working directory.
+// Existing process environment variables always take precedence.
+func loadDotEnv(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) { return nil }
+		return err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") { continue }
+		line = strings.TrimPrefix(line, "export ")
+		key, value, ok := strings.Cut(line, "=")
+		if !ok { return fmt.Errorf("%s:%d: expected KEY=VALUE", path, lineNo) }
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if key == "" { return fmt.Errorf("%s:%d: empty environment key", path, lineNo) }
+		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			unquoted, err := strconv.Unquote(value)
+			if err != nil { return fmt.Errorf("%s:%d: invalid quoted value: %w", path, lineNo, err) }
+			value = unquoted
+		} else if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+			value = value[1:len(value)-1]
+		}
+		if _, exists := os.LookupEnv(key); !exists {
+			if err := os.Setenv(key, value); err != nil { return err }
+		}
+	}
+	return scanner.Err()
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	if err := loadDotEnv(".env"); err != nil { log.Fatalf("load .env: %v", err) }
 	log.SetOutput(io.MultiWriter(os.Stdout, dashboardLogs))
 	cfg, err := loadSettings()
 	if err != nil {
