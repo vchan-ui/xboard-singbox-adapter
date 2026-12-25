@@ -90,8 +90,11 @@ func startWeb(a *Adapter) error {
 		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
 		a.syncMu.Lock()
 		defer a.syncMu.Unlock()
-		if a.child != nil && a.child.Process != nil {
-			if err := a.child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		a.mu.Lock()
+		child := a.child
+		a.mu.Unlock()
+		if child != nil && child.Process != nil {
+			if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()}); return
 			}
 			deadline := time.Now().Add(3*time.Second)
