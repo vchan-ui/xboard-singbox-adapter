@@ -88,6 +88,9 @@ type Adapter struct {
 	lastPush       time.Time
 	state          State
 	child          *exec.Cmd
+	syncMu         sync.Mutex
+	lastSync       time.Time
+	lastError      string
 }
 
 func env(k, def string) string {
@@ -120,6 +123,7 @@ func supportedNodeType(t string) bool {
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	log.SetOutput(io.MultiWriter(os.Stdout, dashboardLogs))
 	cfg, err := loadSettings()
 	if err != nil {
 		log.Fatal(err)
@@ -127,6 +131,9 @@ func main() {
 	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
 	_ = a.loadState()
 	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	if err := startWeb(a); err != nil {
+		log.Fatalf("start Web UI: %v", err)
+	}
 	if err := a.loop(); err != nil {
 		log.Fatal(err)
 	}
@@ -202,7 +209,14 @@ func (a *Adapter) loop() error {
 	}
 	return nil
 }
-func (a *Adapter) syncOnce() error {
+func (a *Adapter) syncOnce() (retErr error) {
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		if retErr != nil { a.lastError = retErr.Error() } else { a.lastError = ""; a.lastSync = time.Now() }
+		a.mu.Unlock()
+	}()
 	var c ConfigResponse
 	if err := a.api.get("config", &c); err != nil {
 		return err
