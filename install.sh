@@ -56,9 +56,11 @@ SOURCE_DIR="$TMP_DIR/${REPO_NAME}-${BRANCH}"
 [[ -d "$SOURCE_DIR" ]] || fail "项目压缩包结构不符合预期。"
 
 # Keep existing state, certificates and local environment when upgrading.
-for item in Dockerfile docker-compose.yml go.mod main.go .dockerignore; do
+for item in Dockerfile docker-compose.yml go.mod main.go web.go .dockerignore; do
   install -m 0644 "$SOURCE_DIR/$item" "$INSTALL_DIR/$item"
 done
+rm -rf "$INSTALL_DIR/web"
+cp -a "$SOURCE_DIR/web" "$INSTALL_DIR/web"
 mkdir -p "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
 chmod 700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs"
 
@@ -73,6 +75,7 @@ SINGBOX_CONFIG_PATH=/etc/sing-box/config.json
 SINGBOX_STATS_ADDR=127.0.0.1:10085
 STATE_PATH=/var/lib/xboard-adapter/state.json
 POLL_SECONDS=60
+WEB_ADDR=127.0.0.1:9090
 TLS_CERT_FILE=/etc/xboard/certs/fullchain.pem
 TLS_KEY_FILE=/etc/xboard/certs/privkey.pem
 ENV
@@ -97,4 +100,5 @@ printf '\n下一步：\n'
 printf '  查看日志：cd %q && docker compose logs -f --tail=200\n' "$INSTALL_DIR"
 printf '  重启服务：cd %q && docker compose restart\n' "$INSTALL_DIR"
 printf '  停止服务：cd %q && docker compose down\n' "$INSTALL_DIR"
+printf '  Web 管理台：http://127.0.0.1:9090（远程请使用 SSH 隧道）\n'
 printf '\n重要：当前版本是初始集成实现。先用测试节点验证配置生成、节点连通性和流量入账，不要直接承载正式付费用户。\n'
