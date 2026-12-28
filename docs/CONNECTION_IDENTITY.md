@@ -114,3 +114,16 @@ Prefer an optional observer implemented as a sing-box `adapter.ConnectionTracker
 6. Keep the observer optional so ordinary sing-box operation is unchanged when the adapter event sink is absent.
 
 This source audit narrows the patch surface but does not yet implement or enable event emission. The event tracker still needs to be wired into the exact sing-box runtime/build used by this project, and the protocol lifecycle tests remain outstanding.
+
+
+## Phase 1 implementation status: event primitives
+
+The Adapter repository now contains an isolated Go package at `connection/`:
+
+- Versioned JSON event structure (`version=1`) with opened/closed actions.
+- Validation of session ID, user UUID, inbound tag, protocol, normalized source IP, TCP/UDP transport, and timestamp.
+- A session tracker that ignores duplicate opens, rejects a reused session ID with conflicting identity, and emits at most one close for an active session.
+- A bounded non-blocking queue with a dropped-event counter.
+- Unit tests covering IPv4, IPv6, invalid/unspecified IP, transport validation, duplicate open/close, identity conflicts, and queue overflow.
+
+This package is currently an isolated foundation. It is not yet connected to the Adapter process, does not listen on IPC, and receives no events from stock sing-box. Do not enable Xboard `/alive` reporting or device enforcement from this package until the patched-core event source and an end-to-end test are in place.
