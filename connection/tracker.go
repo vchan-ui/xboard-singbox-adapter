@@ -59,3 +59,34 @@ func (t *Tracker) ActiveCount() int {
 	defer t.mu.Unlock()
 	return len(t.sessions)
 }
+
+
+// Apply updates active-session state from a validated lifecycle event.
+// Close events must match an existing session; unknown or conflicting closes
+// are rejected rather than silently corrupting online-IP accounting.
+func (t *Tracker) Apply(event Event) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	switch event.Action {
+	case ActionOpened:
+		_, _, err := t.Open(event)
+		return err
+	case ActionClosed:
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		existing, ok := t.sessions[event.SessionID]
+		if !ok {
+			return fmt.Errorf("%w: close for unknown session", ErrInvalidEvent)
+		}
+		if existing.UserUUID != event.UserUUID || existing.SourceIP != event.SourceIP ||
+			existing.Protocol != event.Protocol || existing.Transport != event.Transport ||
+			existing.InboundTag != event.InboundTag {
+			return fmt.Errorf("%w: close identity mismatch", ErrSessionConflict)
+		}
+		delete(t.sessions, event.SessionID)
+		return nil
+	default:
+		return ErrInvalidEvent
+	}
+}
