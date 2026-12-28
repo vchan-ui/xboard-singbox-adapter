@@ -47,7 +47,7 @@ jobs:
 
       - name: Resolve and verify Go dependencies
         run: |
-          gofmt -w *.go
+          gofmt -w $(find . -name '*.go' -type f)
           go mod tidy
           go mod download
           go test ./...
