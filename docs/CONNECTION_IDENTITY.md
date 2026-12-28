@@ -1,6 +1,6 @@
 # Connection Identity Tracking (Phase 1)
 
-Status: design and integration contract; not yet an enabled runtime feature.
+Status: Phase 1 implementation is in progress on PR #7. The Adapter receiver and optional patched sing-box producer are committed; CI build and end-to-end protocol verification are still pending.
 
 ## Goal
 
@@ -113,7 +113,7 @@ Prefer an optional observer implemented as a sing-box `adapter.ConnectionTracker
 5. Expose a versioned, local-only event sink with bounded buffering and observable drops.
 6. Keep the observer optional so ordinary sing-box operation is unchanged when the adapter event sink is absent.
 
-This source audit narrows the patch surface but does not yet implement or enable event emission. The event tracker still needs to be wired into the exact sing-box runtime/build used by this project, and the protocol lifecycle tests remain outstanding.
+This source audit narrowed the patch surface to the existing `adapter.ConnectionTracker` interface. PR #7 now carries `patches/sing-box-v1.12.0.patch`, which adds an optional tracker and registers it with `Router.AppendTracker` only when both `SINGBOX_CONNECTION_EVENTS_URL` and `SINGBOX_CONNECTION_EVENTS_TOKEN` are set. The Dockerfile and release workflow apply this patch to the pinned v1.12.0 source before building. The build has not yet been verified by a completed CI run, and protocol lifecycle tests remain outstanding.
 
 
 ## Phase 1 implementation status: event primitives
@@ -126,7 +126,7 @@ The Adapter repository now contains an isolated Go package at `connection/`:
 - A bounded non-blocking queue with a dropped-event counter.
 - Unit tests covering IPv4, IPv6, invalid/unspecified IP, transport validation, duplicate open/close, identity conflicts, and queue overflow.
 
-This package is currently an isolated foundation. It is not yet connected to the Adapter process, does not listen on IPC, and receives no events from stock sing-box. Do not enable Xboard `/alive` reporting or device enforcement from this package until the patched-core event source and an end-to-end test are in place.
+The event primitives are now connected to the Adapter process through the authenticated local HTTP receiver described below. Stock sing-box still does not emit this event feed; only the patched v1.12.0 build does so when explicitly enabled. Do not enable Xboard `/alive` reporting or device enforcement until the patched-core build and end-to-end protocol tests pass.
 
 
 ## Phase 1 implementation status: authenticated event receiver
@@ -139,4 +139,4 @@ The `connection/` package now also contains a local HTTP event-ingestion handler
 - Uses the existing bounded non-blocking queue. If the queue is full, it returns HTTP 429 instead of acknowledging an event that was dropped.
 - Tests cover authenticated acceptance, unauthorized requests, wrong path/method, invalid and trailing JSON, queue backpressure, and missing configuration.
 
-**Current integration boundary:** when `CONNECTION_EVENTS_TOKEN` is set, `main.go` starts the handler on `CONNECTION_EVENTS_ADDR` (default `127.0.0.1:10086`), rejects non-loopback bind addresses, and applies queued open/close events to in-memory session state. The listener is disabled when no token is configured. The matching event producer is not yet present in the stock sing-box binary, so this listener currently has no production source of events. No Xboard `/alive` calls, device enforcement, or per-user rate limiting are enabled. The next integration step is to implement and build the matching optional sing-box observer.
+**Current integration boundary:** when `CONNECTION_EVENTS_TOKEN` is set, `main.go` starts the handler on `CONNECTION_EVENTS_ADDR` (default `127.0.0.1:10086`), rejects non-loopback bind addresses, and applies queued open/close events to in-memory session state. The listener is disabled when no token is configured. The matching producer is implemented as an optional patch in `patches/sing-box-v1.12.0.patch`. It posts versioned events to this endpoint with the configured bearer token using a bounded asynchronous queue. The Dockerfile and release workflow apply the patch before building sing-box. CI and live protocol verification are pending. No Xboard `/alive` calls, device enforcement, or per-user rate limiting are enabled.
