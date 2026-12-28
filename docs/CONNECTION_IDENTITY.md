@@ -76,3 +76,41 @@ Shadowsocks, TUIC, Hysteria2, and AnyTLS require special attention because their
 - CI builds both adapter and pinned patched sing-box artifact reproducibly.
 - Documentation clearly distinguishes implemented, experimental, and unsupported features.
 
+
+
+## Source audit: sing-box v1.12.0
+
+The v1.12.0 source audit confirms a more central integration point than patching eight protocol handlers independently:
+
+- `adapter.ConnectionTracker` receives the authenticated `InboundContext` for routed TCP and packet connections.
+- `route.Router.AppendTracker` registers trackers, and `route/route.go` calls `RoutedConnection` / `RoutedPacketConnection` after inbound authentication and route selection.
+- At that point, `InboundContext` contains `Inbound`, `InboundType`, `Source`, `Network`, and (where the inbound supports named users) `User`.
+- A tracker can wrap the returned `net.Conn` / `N.PacketConn` and observe its close lifecycle. This can avoid duplicating protocol-specific event code. It still needs explicit handling for route failures, rejected connections, shutdown, and UDP association semantics.
+
+### Authentication metadata verified in source
+
+| Protocol | Authentication identity path | Source address available | Important caveat |
+| --- | --- | --- | --- |
+| VLESS | `auth.UserFromContext[int]` -> configured `users[index].Name` | Yes, in inbound metadata | TCP and packet callbacks are separate |
+| VMess | `auth.UserFromContext[int]` -> configured `users[index].Name` | Yes | TCP and packet callbacks are separate |
+| Trojan | `auth.UserFromContext[int]` -> configured `users[index].Name` | Yes | TCP and packet callbacks are separate |
+| TUIC | `auth.UserFromContext[int]` -> `userNameList[index]` | Yes | QUIC session and UDP packet lifecycle must be tested separately |
+| Hysteria2 | `auth.UserFromContext[int]` -> `userNameList[index]` | Yes | QUIC session and UDP packet lifecycle must be tested separately |
+| AnyTLS | `auth.UserFromContext[string]` | Yes | The configured username must be the Xboard UUID |
+| SOCKS5 | `auth.UserFromContext[string]` | Yes | Unauthenticated SOCKS users have no per-user identity; Adapter must configure username/password auth |
+| Shadowsocks | Multi-user inbound: `auth.UserFromContext[int]` -> configured `users[index].Name` | Yes | Single-user inbound has no per-user name in `InboundContext`; use multi-user mode for per-Xboard-user attribution |
+
+The protocol callbacks set the authenticated username into `metadata.User` only when the configured name is non-empty (or, for some handlers, log a numeric index as a fallback). Therefore the Adapter must explicitly configure each user's name as the exact Xboard UUID. Numeric user indexes are not acceptable as durable identifiers.
+
+### Revised implementation direction
+
+Prefer an optional observer implemented as a sing-box `adapter.ConnectionTracker` and registered through `Router.AppendTracker`, rather than adding separate event code to all eight protocol handlers. The tracker should:
+
+1. Ignore events with empty `metadata.User`; never infer a user from an index or source IP.
+2. Normalize `metadata.Source.Addr` to `netip.Addr` and retain the source port only for diagnostics, not Xboard device identity.
+3. Emit one TCP open/close lifecycle per wrapped connection.
+4. Treat UDP packet-connection lifetimes as protocol-specific sessions, not as one event per datagram; test TUIC/Hysteria2 and Shadowsocks UDP separately.
+5. Expose a versioned, local-only event sink with bounded buffering and observable drops.
+6. Keep the observer optional so ordinary sing-box operation is unchanged when the adapter event sink is absent.
+
+This source audit narrows the patch surface but does not yet implement or enable event emission. The event tracker still needs to be wired into the exact sing-box runtime/build used by this project, and the protocol lifecycle tests remain outstanding.
