@@ -1,7 +1,9 @@
 # Build sing-box with V2Ray API stats enabled, then build the adapter.
 FROM golang:1.23-bookworm AS singbox-builder
 ARG SINGBOX_VERSION=v1.12.0
-RUN git clone --depth 1 --branch ${SINGBOX_VERSION} https://github.com/SagerNet/sing-box.git /src/sing-box
+COPY patches/sing-box-v1.12.0.patch /tmp/sing-box-xboard.patch
+RUN git clone --depth 1 --branch ${SINGBOX_VERSION} https://github.com/SagerNet/sing-box.git /src/sing-box \
+ && git -C /src/sing-box apply /tmp/sing-box-xboard.patch
 WORKDIR /src/sing-box
 RUN CGO_ENABLED=0 go build -tags with_v2ray_api -trimpath -ldflags "-s -w" -o /out/sing-box ./cmd/sing-box
 
