@@ -1,0 +1,78 @@
+# Connection Identity Tracking (Phase 1)
+
+Status: design and integration contract; not yet an enabled runtime feature.
+
+## Goal
+
+Add a reliable, protocol-neutral connection event stream to the Xboard Sing-box Adapter so later phases can report online IPs and enforce per-user device and bandwidth policies. Keep sing-box as the only proxy core. Do not claim that Linux `tc` alone can identify users.
+
+## Verified baseline
+
+- The adapter currently builds sing-box v1.12.0 (see `Dockerfile` and `go.mod`).
+- Xboard's `user` response includes `id`, `uuid`, `speed_limit`, and `device_limit`.
+- The adapter currently configures each sing-box user's `name` as the user's UUID for VLESS, VMess, Trojan, TUIC, AnyTLS, and Shadowsocks; SOCKS uses the UUID as username.
+- sing-box v1.12.0 protocol handlers expose authenticated identity and source metadata at different points. VLESS/VMess/Trojan resolve an authenticated user index; TUIC/Hysteria2 resolve an authenticated user index; AnyTLS and SOCKS obtain the authenticated username. This is useful evidence for an instrumentation point, but does not establish uniform coverage for every transport or UDP session.
+- Current adapter traffic reporting uses V2Ray Stats counters keyed by UUID. It does not expose remote IPs.
+
+## Event contract
+
+The instrumented core must emit events only after successful authentication:
+
+```go
+type ConnectionEvent struct {
+    UserUUID   string
+    InboundTag string
+    Protocol   string
+    SourceIP   netip.Addr
+    Transport  string // tcp or udp
+    SessionID  string // stable for the lifetime of one authenticated session
+    OpenedAt   time.Time
+    ClosedAt   *time.Time
+}
+```
+
+Requirements:
+
+1. Resolve `UserUUID` to the exact UUID configured in `users[].name`; do not use array position as a durable user identity.
+2. Normalize IPv4 and IPv6 with `net/netip`; reject invalid, unspecified, and loopback addresses from Xboard online-device reporting unless explicitly enabled for local tests.
+3. Emit open and close events exactly once per session. Handle failed authentication, reconnects, UDP association lifetimes, and core shutdown without leaking active sessions.
+4. Keep the event callback non-blocking. Use a bounded queue; expose dropped-event counters and fail visibly rather than silently losing state.
+5. Do not log UUIDs, passwords, tokens, or full connection payloads.
+6. Keep the feature disabled unless the running sing-box binary advertises the matching event API/version. An uninstrumented stock binary must never be treated as if it supplies reliable IP attribution.
+
+## Instrumentation strategy
+
+Use a pinned, reproducible sing-box v1.12.0-derived build with a small maintained patch at the authenticated inbound boundary. The patch should add an optional observer interface and attach it to the same context/metadata path used by the inbound handlers. Keep the patch isolated and documented so upstream rebases are reviewable.
+
+The adapter consumes events through a local-only IPC interface (prefer a Unix domain socket on Linux; a loopback-only authenticated local endpoint is an alternative). The IPC schema must be versioned. Do not expose this event feed on a public interface.
+
+A stock upstream binary does not currently provide this adapter event feed. Therefore phase 1 is not complete until the patched binary, adapter consumer, protocol tests, and a real integration test all pass.
+
+## Protocol coverage gates
+
+Test each supported protocol independently: VLESS, VMess, Trojan, SOCKS5, Shadowsocks, TUIC, AnyTLS, and Hysteria2.
+
+For each protocol, prove:
+- the correct Xboard UUID is associated after successful authentication;
+- the source IP is the actual client peer address (including IPv6);
+- TCP and UDP session lifecycle semantics are explicit;
+- failed authentication creates no user event;
+- reconnect and concurrent-session accounting is correct.
+
+Shadowsocks, TUIC, Hysteria2, and AnyTLS require special attention because their authentication/session boundaries differ from the UUID-indexed VLESS/VMess/Trojan path. Do not mark them supported based solely on a successful proxy connection.
+
+## Later phases (not implemented here)
+
+- Phase 2: aggregate active source IPs per Xboard user and POST `/server/UniProxy/alive`; reconcile stale sessions and use Xboard TTL behavior.
+- Phase 3: consume device limits and enforce new-session admission in the authenticated connection path. Xboard's `/alivelist` reports counts, not source IPs.
+- Phase 4: enforce per-user bandwidth limits in the data path. Determine the exact `speed_limit` unit/semantics from the target Cedar version before translating it into a rate. Kernel `tc` may assist only when a correct per-user traffic classifier exists.
+
+## Acceptance criteria for phase 1
+
+- Unit tests for event normalization, identity mapping, duplicate open/close, reconnect, IPv4, and IPv6.
+- Integration tests for all eight configured protocol types, with explicit unsupported cases if a protocol cannot provide trustworthy identity.
+- Linux test proving the adapter receives the correct user UUID and source IP from the patched core.
+- No change to existing traffic accounting or subscription URL behavior.
+- CI builds both adapter and pinned patched sing-box artifact reproducibly.
+- Documentation clearly distinguishes implemented, experimental, and unsupported features.
+
