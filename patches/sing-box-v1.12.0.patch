@@ -1,7 +1,7 @@
 diff --git a/box.go b/box.go
 --- a/box.go
 +++ b/box.go
-@@ -25,6 +25,7 @@
+@@ -25,4 +25,5 @@
 	"github.com/sagernet/sing-box/experimental"
 +	"github.com/sagernet/sing-box/experimental/xboardtracker"
 	"github.com/sagernet/sing-box/experimental/cachefile"
