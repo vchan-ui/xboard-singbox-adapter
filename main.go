@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/experimental/v2rayapi"
+	"xboard-singbox-adapter/connection"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -29,6 +31,7 @@ type Settings struct {
 	BaseURL, Token, NodeID, NodeType  string
 	SingBoxBin, ConfigPath, StatePath string
 	StatsAddr, CertFile, KeyFile      string
+	ConnectionEventsAddr, ConnectionEventsToken string
 	PollSeconds                       int
 }
 
@@ -102,6 +105,8 @@ type Adapter struct {
 	lastStatus time.Time
 	systemMetrics SystemMetrics
 	statusError string
+	connectionQueue *connection.Queue
+	connectionTracker *connection.Tracker
 }
 
 func env(k, def string) string {
@@ -111,7 +116,7 @@ func env(k, def string) string {
 	return def
 }
 func loadSettings() (Settings, error) {
-	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60}
+	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60, ConnectionEventsAddr: env("CONNECTION_EVENTS_ADDR", "127.0.0.1:10086"), ConnectionEventsToken: env("CONNECTION_EVENTS_TOKEN", "")}
 	if n, e := strconv.Atoi(env("POLL_SECONDS", "60")); e == nil && n >= 10 {
 		s.PollSeconds = n
 	}
@@ -175,6 +180,31 @@ func main() {
 		log.Fatal(err)
 	}
 	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
+	if cfg.ConnectionEventsToken != "" {
+		host, _, err := net.SplitHostPort(cfg.ConnectionEventsAddr)
+		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			log.Fatal("CONNECTION_EVENTS_ADDR must use a literal loopback IP and valid port")
+		}
+		queue := connection.NewQueue(1024)
+		receiver, err := connection.NewReceiver(cfg.ConnectionEventsToken, queue)
+		if err != nil {
+			log.Fatalf("configure connection event receiver: %v", err)
+		}
+		listener, err := net.Listen("tcp", cfg.ConnectionEventsAddr)
+		if err != nil {
+			log.Fatalf("listen for connection events: %v", err)
+		}
+		a.connectionQueue = queue
+		a.connectionTracker = connection.NewTracker()
+		go a.consumeConnectionEvents(queue)
+		server := &http.Server{Handler: receiver, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8 << 10}
+		go func() {
+			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("connection event receiver stopped: %v", err)
+			}
+		}()
+		log.Printf("authenticated connection event receiver listening on %s", cfg.ConnectionEventsAddr)
+	}
 	_ = a.loadState()
 	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
 	if err := startWeb(a); err != nil {
@@ -733,4 +763,16 @@ func (a *Adapter) isSingBoxRunning() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.child != nil
+}
+
+
+// consumeConnectionEvents applies authenticated lifecycle events to in-memory
+// session state. Xboard online-IP reporting remains disabled until the patched
+// sing-box producer and end-to-end protocol coverage are verified.
+func (a *Adapter) consumeConnectionEvents(queue *connection.Queue) {
+	for event := range queue.Events() {
+		if err := a.connectionTracker.Apply(event); err != nil {
+			log.Printf("connection event rejected: %v", err)
+		}
+	}
 }
