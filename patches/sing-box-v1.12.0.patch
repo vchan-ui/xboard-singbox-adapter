@@ -1,0 +1,131 @@
+diff --git a/box.go b/box.go
+index 0000000..0000000 100644
+--- a/box.go
++++ b/box.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/sagernet/sing-box/experimental"
++	"github.com/sagernet/sing-box/experimental/xboardtracker"
+@@ -190,6 +191,10 @@ func New(options Options) (*Box, error) {
+ 	router := route.NewRouter(ctx, logFactory, routeOptions, dnsOptions)
++	if eventAddress := os.Getenv("XBOARD_CONNECTION_EVENTS_ADDR"); eventAddress != "" {
++		router.AppendTracker(xboardtracker.New(eventAddress))
++	}
+ 	service.MustRegister[adapter.Router](ctx, router)
+diff --git a/experimental/xboardtracker/tracker.go b/experimental/xboardtracker/tracker.go
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/experimental/xboardtracker/tracker.go
+@@ -0,0 +1,116 @@
++// Package xboardtracker exports authenticated inbound connection identity
++// events for the Xboard adapter. It is disabled unless explicitly configured.
++package xboardtracker
++
++import (
++	"crypto/rand"
++	"encoding/hex"
++	"encoding/json"
++	"net"
++	"net/netip"
++	"sync"
++	"time"
++
++	"github.com/sagernet/sing-box/adapter"
++	N "github.com/sagernet/sing/common/network"
++)
++
++type event struct {
++	Version    int       `json:"version"`
++	Action     string    `json:"action"`
++	SessionID  string    `json:"session_id"`
++	UserUUID   string    `json:"user_uuid"`
++	InboundTag string    `json:"inbound_tag"`
++	Protocol   string    `json:"protocol"`
++	SourceIP   netip.Addr `json:"source_ip"`
++	Transport  string    `json:"transport"`
++	OccurredAt time.Time `json:"occurred_at"`
++}
++
++type Tracker struct {
++	address string
++}
++
++func New(address string) *Tracker {
++	return &Tracker{address: address}
++}
++
++func newSessionID() (string, error) {
++	var id [16]byte
++	if _, err := rand.Read(id[:]); err != nil {
++		return "", err
++	}
++	return hex.EncodeToString(id[:]), nil
++}
++
++func (t *Tracker) emit(action, sessionID string, metadata adapter.InboundContext) {
++	if metadata.User == "" || !metadata.Source.Addr.IsValid() || metadata.Source.Addr.IsUnspecified() {
++		return
++	}
++	if metadata.Inbound == "" || metadata.InboundType == "" || (metadata.Network != "tcp" && metadata.Network != "udp") {
++		return
++	}
++	connection, err := net.DialTimeout("tcp", t.address, 250*time.Millisecond)
++	if err != nil {
++		return
++	}
++	defer connection.Close()
++	_ = connection.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
++	_ = json.NewEncoder(connection).Encode(event{
++		Version: 1, Action: action, SessionID: sessionID, UserUUID: metadata.User,
++		InboundTag: metadata.Inbound, Protocol: metadata.InboundType,
++		SourceIP: metadata.Source.Addr, Transport: metadata.Network, OccurredAt: time.Now().UTC(),
++	})
++}
++
++type trackedConn struct {
++	net.Conn
++	onClose func()
++	once    sync.Once
++}
++
++func (c *trackedConn) Close() error {
++	err := c.Conn.Close()
++	c.once.Do(c.onClose)
++	return err
++}
++
++func (t *Tracker) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
++	if metadata.User == "" || !metadata.Source.Addr.IsValid() {
++		return conn
++	}
++	sessionID, err := newSessionID()
++	if err != nil {
++		return conn
++	}
++	t.emit("opened", sessionID, metadata)
++	return &trackedConn{Conn: conn, onClose: func() { t.emit("closed", sessionID, metadata) }}
++}
++
++type trackedPacketConn struct {
++	N.PacketConn
++	onClose func()
++	once    sync.Once
++}
++
++func (c *trackedPacketConn) Close() error {
++	err := c.PacketConn.Close()
++	c.once.Do(c.onClose)
++	return err
++}
++
++func (t *Tracker) RoutedPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) N.PacketConn {
++	if metadata.User == "" || !metadata.Source.Addr.IsValid() {
++		return conn
++	}
++	sessionID, err := newSessionID()
++	if err != nil {
++		return conn
++	}
++	t.emit("opened", sessionID, metadata)
++	return &trackedPacketConn{PacketConn: conn, onClose: func() { t.emit("closed", sessionID, metadata) }}
++}
