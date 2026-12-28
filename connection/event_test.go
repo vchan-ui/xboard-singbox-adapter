@@ -67,3 +67,44 @@ func TestIPv6Event(t *testing.T) {
 	e.SourceIP = netip.MustParseAddr("2001:db8::10")
 	if err := e.Validate(); err != nil { t.Fatal(err) }
 }
+
+
+func TestTrackerApplyLifecycleAndRejectsUnknownClose(t *testing.T) {
+	tracker := NewTracker()
+	opened := validEvent()
+	if err := tracker.Apply(opened); err != nil {
+		t.Fatal(err)
+	}
+	if tracker.ActiveCount() != 1 {
+		t.Fatalf("active count = %d, want 1", tracker.ActiveCount())
+	}
+	closed := opened
+	closed.Action = ActionClosed
+	closed.OccurredAt = opened.OccurredAt.Add(time.Second)
+	if err := tracker.Apply(closed); err != nil {
+		t.Fatal(err)
+	}
+	if tracker.ActiveCount() != 0 {
+		t.Fatalf("active count = %d, want 0", tracker.ActiveCount())
+	}
+	if err := tracker.Apply(closed); !errors.Is(err, ErrInvalidEvent) {
+		t.Fatalf("expected unknown close to be rejected, got %v", err)
+	}
+}
+
+func TestTrackerApplyRejectsMismatchedClose(t *testing.T) {
+	tracker := NewTracker()
+	opened := validEvent()
+	if err := tracker.Apply(opened); err != nil {
+		t.Fatal(err)
+	}
+	closed := opened
+	closed.Action = ActionClosed
+	closed.UserUUID = "different-user"
+	if err := tracker.Apply(closed); !errors.Is(err, ErrSessionConflict) {
+		t.Fatalf("expected close identity conflict, got %v", err)
+	}
+	if tracker.ActiveCount() != 1 {
+		t.Fatal("mismatched close must not remove the active session")
+	}
+}
