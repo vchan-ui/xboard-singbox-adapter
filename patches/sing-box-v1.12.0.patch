@@ -9,15 +9,15 @@ diff --git a/box.go b/box.go
 	"github.com/sagernet/sing-box/experimental/libbox/platform"
 @@ -190,2 +191,5 @@
 	router := route.NewRouter(ctx, logFactory, routeOptions, dnsOptions)
-+	if eventAddress := os.Getenv("XBOARD_CONNECTION_EVENTS_ADDR"); eventAddress != "" {
-+		router.AppendTracker(xboardtracker.New(eventAddress))
++	if eventURL, eventToken := os.Getenv("SINGBOX_CONNECTION_EVENTS_URL"), os.Getenv("SINGBOX_CONNECTION_EVENTS_TOKEN"); eventURL != "" && eventToken != "" {
++		router.AppendTracker(xboardtracker.New(eventURL, eventToken))
 +	}
 	service.MustRegister[adapter.Router](ctx, router)
 diff --git a/experimental/xboardtracker/tracker.go b/experimental/xboardtracker/tracker.go
 new file mode 100644
 --- /dev/null
 +++ b/experimental/xboardtracker/tracker.go
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,144 @@
 +// Package xboardtracker exports authenticated inbound connection identity
 +// events for the Xboard adapter. It is disabled unless explicitly configured.
 +package xboardtracker
@@ -28,8 +28,11 @@ new file mode 100644
 +	"encoding/hex"
 +	"encoding/json"
 +	"net"
++	"net/http"
 +	"net/netip"
++	"strings"
 +	"sync"
++	"sync/atomic"
 +	"time"
 +
 +	"github.com/sagernet/sing-box/adapter"
@@ -49,11 +52,20 @@ new file mode 100644
 +}
 +
 +type Tracker struct {
-+	address string
++	url    string
++	token  string
++	queue  chan event
++	dropped atomic.Uint64
++	client *http.Client
 +}
 +
-+func New(address string) *Tracker {
-+	return &Tracker{address: address}
++func New(url, token string) *Tracker {
++	t := &Tracker{
++		url: url, token: token, queue: make(chan event, 1024),
++		client: &http.Client{Timeout: 2 * time.Second},
++	}
++	go t.run()
++	return t
 +}
 +
 +func newSessionID() (string, error) {
@@ -71,17 +83,36 @@ new file mode 100644
 +	if metadata.Inbound == "" || metadata.InboundType == "" || (metadata.Network != "tcp" && metadata.Network != "udp") {
 +		return
 +	}
-+	connection, err := net.DialTimeout("tcp", t.address, 250*time.Millisecond)
-+	if err != nil {
-+		return
-+	}
-+	defer connection.Close()
-+	_ = connection.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
-+	_ = json.NewEncoder(connection).Encode(event{
++	item := event{
 +		Version: 1, Action: action, SessionID: sessionID, UserUUID: metadata.User,
 +		InboundTag: metadata.Inbound, Protocol: metadata.InboundType,
 +		SourceIP: metadata.Source.Addr, Transport: metadata.Network, OccurredAt: time.Now().UTC(),
-+	})
++	}
++	select {
++	case t.queue <- item:
++	default:
++		t.dropped.Add(1)
++	}
++}
++
++func (t *Tracker) run() {
++	for item := range t.queue {
++		body, err := json.Marshal(item)
++		if err != nil {
++			continue
++		}
++		request, err := http.NewRequest(http.MethodPost, t.url, strings.NewReader(string(body)))
++		if err != nil {
++			continue
++		}
++		request.Header.Set("Content-Type", "application/json")
++		request.Header.Set("Authorization", "Bearer "+t.token)
++		response, err := t.client.Do(request)
++		if err != nil {
++			continue
++		}
++		_ = response.Body.Close()
++	}
 +}
 +
 +type trackedConn struct {
