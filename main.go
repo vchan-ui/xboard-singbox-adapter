@@ -630,6 +630,12 @@ func (a *Adapter) installConfig(data []byte) error {
 }
 func (a *Adapter) startSingBox() error {
 	cmd := exec.Command(a.cfg.SingBoxBin, "run", "-c", a.cfg.ConfigPath)
+	if a.cfg.ConnectionEventsToken != "" {
+		cmd.Env = append(os.Environ(),
+			"SINGBOX_CONNECTION_EVENTS_URL=http://"+a.cfg.ConnectionEventsAddr+connection.EventPath,
+			"SINGBOX_CONNECTION_EVENTS_TOKEN="+a.cfg.ConnectionEventsToken,
+		)
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
