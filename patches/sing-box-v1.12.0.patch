@@ -1,13 +1,12 @@
 diff --git a/box.go b/box.go
 --- a/box.go
 +++ b/box.go
-@@ -25,4 +25,5 @@
+@@ -23,3 +23,4 @@
 	"github.com/sagernet/sing-box/experimental"
 +	"github.com/sagernet/sing-box/experimental/xboardtracker"
 	"github.com/sagernet/sing-box/experimental/cachefile"
-	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/experimental/libbox/platform"
-@@ -190,2 +191,5 @@
+@@ -194,2 +195,5 @@
 	router := route.NewRouter(ctx, logFactory, routeOptions, dnsOptions)
 +	if eventURL, eventToken := os.Getenv("SINGBOX_CONNECTION_EVENTS_URL"), os.Getenv("SINGBOX_CONNECTION_EVENTS_TOKEN"); eventURL != "" && eventToken != "" {
 +		router.AppendTracker(xboardtracker.New(eventURL, eventToken))
