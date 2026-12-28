@@ -68,6 +68,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           git clone --depth 1 --branch v1.12.0 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          git -C /tmp/sing-box apply "${GITHUB_WORKSPACE}/patches/sing-box-v1.12.0.patch"
           cd /tmp/sing-box
           go build -tags with_v2ray_api -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
 
