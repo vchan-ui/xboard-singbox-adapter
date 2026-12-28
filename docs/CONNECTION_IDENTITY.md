@@ -127,3 +127,16 @@ The Adapter repository now contains an isolated Go package at `connection/`:
 - Unit tests covering IPv4, IPv6, invalid/unspecified IP, transport validation, duplicate open/close, identity conflicts, and queue overflow.
 
 This package is currently an isolated foundation. It is not yet connected to the Adapter process, does not listen on IPC, and receives no events from stock sing-box. Do not enable Xboard `/alive` reporting or device enforcement from this package until the patched-core event source and an end-to-end test are in place.
+
+
+## Phase 1 implementation status: authenticated event receiver
+
+The `connection/` package now also contains a local HTTP event-ingestion handler:
+
+- Accepts only `POST /v1/events` with a bearer token.
+- Requires a non-empty token at construction; the embedding process must bind it to loopback only and generate a high-entropy secret.
+- Limits request bodies to 16 KiB, rejects unknown JSON fields and trailing JSON values, and validates the versioned event before enqueueing.
+- Uses the existing bounded non-blocking queue. If the queue is full, it returns HTTP 429 instead of acknowledging an event that was dropped.
+- Tests cover authenticated acceptance, unauthorized requests, wrong path/method, invalid and trailing JSON, queue backpressure, and missing configuration.
+
+**Important boundary:** this is a tested handler/library component, not yet started by `main.go`; there is no listening socket in the Adapter process yet. The stock sing-box binary still emits no events. No Xboard `/alive` calls, device enforcement, or per-user rate limiting are enabled. The next integration step is to bind this handler to a loopback-only listener in the Adapter, then implement and build the matching optional sing-box observer.
