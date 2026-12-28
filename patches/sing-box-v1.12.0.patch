@@ -1,32 +1,32 @@
 diff --git a/box.go b/box.go
-index 0000000..0000000 100644
 --- a/box.go
 +++ b/box.go
-@@ -27,6 +27,7 @@ import (
- 	"github.com/sagernet/sing-box/experimental"
+@@ -25,6 +25,7 @@
+	"github.com/sagernet/sing-box/experimental"
 +	"github.com/sagernet/sing-box/experimental/xboardtracker"
- 	"github.com/sagernet/sing-box/experimental/cachefile"
-@@ -190,6 +191,10 @@ func New(options Options) (*Box, error) {
- 	router := route.NewRouter(ctx, logFactory, routeOptions, dnsOptions)
+	"github.com/sagernet/sing-box/experimental/cachefile"
+	"github.com/sagernet/sing-box/experimental/deprecated"
+	"github.com/sagernet/sing-box/experimental/libbox/platform"
+@@ -190,2 +191,5 @@
+	router := route.NewRouter(ctx, logFactory, routeOptions, dnsOptions)
 +	if eventAddress := os.Getenv("XBOARD_CONNECTION_EVENTS_ADDR"); eventAddress != "" {
 +		router.AppendTracker(xboardtracker.New(eventAddress))
 +	}
- 	service.MustRegister[adapter.Router](ctx, router)
+	service.MustRegister[adapter.Router](ctx, router)
 diff --git a/experimental/xboardtracker/tracker.go b/experimental/xboardtracker/tracker.go
 new file mode 100644
-index 0000000..0000000
 --- /dev/null
 +++ b/experimental/xboardtracker/tracker.go
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,113 @@
 +// Package xboardtracker exports authenticated inbound connection identity
 +// events for the Xboard adapter. It is disabled unless explicitly configured.
 +package xboardtracker
 +
 +import (
++	"context"
 +	"crypto/rand"
 +	"encoding/hex"
 +	"encoding/json"
-	"context"
 +	"net"
 +	"net/netip"
 +	"sync"
@@ -37,15 +37,15 @@ index 0000000..0000000
 +)
 +
 +type event struct {
-+	Version    int       `json:"version"`
-+	Action     string    `json:"action"`
-+	SessionID  string    `json:"session_id"`
-+	UserUUID   string    `json:"user_uuid"`
-+	InboundTag string    `json:"inbound_tag"`
-+	Protocol   string    `json:"protocol"`
++	Version    int        `json:"version"`
++	Action     string     `json:"action"`
++	SessionID  string     `json:"session_id"`
++	UserUUID   string     `json:"user_uuid"`
++	InboundTag string     `json:"inbound_tag"`
++	Protocol   string     `json:"protocol"`
 +	SourceIP   netip.Addr `json:"source_ip"`
-+	Transport  string    `json:"transport"`
-+	OccurredAt time.Time `json:"occurred_at"`
++	Transport  string     `json:"transport"`
++	OccurredAt time.Time  `json:"occurred_at"`
 +}
 +
 +type Tracker struct {
