@@ -52,9 +52,20 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 | 重启恢复 | Adapter / sing-box 重启后恢复 | 待测 |
 | 安全 | Web UI 仅本机监听，凭据未泄露 | 待测 |
 
-## 5. 已知限制
+## 5. 在线 IP 同步（开发分支）
+
+该功能依赖本分支打包的定制 sing-box 核心，不能用上游 sing-box v1.12.0 二进制替换。Adapter 每个 push 周期会：
+
+1. 通过本机 V2Ray Stats gRPC 的 `QueryOnlineIPs` 查询当前连接快照。
+2. 将 sing-box 用户 UUID 映射为 Xboard 数字用户 ID。
+3. 调用 `POST /api/v1/server/UniProxy/alive`，上报每个用户当前 IP；已知但无活动连接的用户以空数组上报，清理该节点的旧设备记录。
+4. 通过 Xboard 的 `alivelist` / 用户设备信息核对在线 IP 与设备数量。
+
+验收时至少覆盖：同一用户多连接同 IP 去重、同一用户多 IP、IPv4 / IPv6、连接断开后清理、Adapter 重启后重新上报，以及多个用户互不串号。不要仅凭 gRPC 查询成功就认定面板已正确更新。
+
+## 6. 已知限制
 
 - Windows / Linux 安装脚本只负责部署与启动，不会自动创建面板节点、配置 DNS / 云防火墙或签发 TLS 证书。
 - Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
-- SOCKS5 节点当前不支持 inbound TLS；Shadowsocks plugin、部分 VMess 传输、在线 IP / 设备限制、用户级限速仍不在完整支持范围。
+- SOCKS5 节点当前不支持 inbound TLS；Shadowsocks plugin、部分 VMess 传输、设备数量限制和用户级限速仍不在完整支持范围。在线 IP `/alive` 已接入开发分支，尚待真实面板验收。
 - 真实协议握手和 Cedar/Xboard 流量入账必须在目标系统分别验收。
