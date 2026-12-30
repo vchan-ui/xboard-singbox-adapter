@@ -63,7 +63,7 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 
 验收时至少覆盖：同一用户多连接同 IP 去重、同一用户多 IP、IPv4 / IPv6、连接断开后清理、Adapter 重启后重新上报，以及多个用户互不串号。不要仅凭 gRPC 查询成功就认定面板已正确更新。
 
-## 6. 已知限制
+## 6. 用户管理控制设计\n\n用户限速和设备限制的正确性约束、跨节点准入要求及实现顺序见 [`USER_CONTROL_DESIGN.md`](USER_CONTROL_DESIGN.md)。特别注意：`alivelist` 目前只返回在线设备数量，不返回已登记 IP，不能仅凭数量拒绝连接，否则会错误阻止已登记设备重连。在线 IP `/alive` 上报目前只负责同步状态，不等于设备限制已经生效。\n\n## 7. 已知限制
 
 - Windows / Linux 安装脚本只负责部署与启动，不会自动创建面板节点、配置 DNS / 云防火墙或签发 TLS 证书。
 - Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
