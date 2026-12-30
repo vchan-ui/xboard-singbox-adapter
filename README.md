@@ -25,7 +25,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 - Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
 - 在线 IP 上报已接入开发分支：Adapter 通过定制 sing-box V2Ray Stats gRPC 查询当前认证用户 IP，并向 UniProxy `/alive` 上报；设备数量限制仍未实现。
-- 已实现 Cedar/Xboard UniProxy `/status`` 节点资源上报（CPU、内存、Swap、磁盘）；开发分支已增加 `/alive` 在线 IP 上报，但仍需真实面板联调；设备数量限制尚未实现。
+- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；开发分支已增加 `/alive` 在线 IP 上报，但仍需真实面板联调；设备数量限制尚未实现。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
 
