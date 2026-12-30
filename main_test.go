@@ -75,6 +75,29 @@ func TestBuildShadowsocks2022Inbound(t *testing.T) {
 	}
 }
 
+func TestBuildShadowsocksEmptyUsersUsesStableUnpublishedCredential(t *testing.T) {
+	a := &Adapter{cfg: Settings{NodeType: "shadowsocks", Token: "test-server-secret", NodeID: "42"}}
+	config := ConfigResponse{ServerPort: 8388, Cipher: "aes-128-gcm"}
+	first, err := a.buildConfig(config, nil)
+	if err != nil { t.Fatalf("empty Shadowsocks user snapshot rejected: %v", err) }
+	second, err := a.buildConfig(config, nil)
+	if err != nil { t.Fatalf("second empty snapshot rejected: %v", err) }
+	var firstConfig, secondConfig map[string]any
+	if err := json.Unmarshal(first, &firstConfig); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(second, &secondConfig); err != nil { t.Fatal(err) }
+	firstInbound := firstConfig["inbounds"].([]any)[0].(map[string]any)
+	secondInbound := secondConfig["inbounds"].([]any)[0].(map[string]any)
+	if firstInbound["password"] == "" || firstInbound["password"] != secondInbound["password"] {
+		t.Fatalf("empty-user sentinel must be non-empty and stable: first=%v second=%v", firstInbound["password"], secondInbound["password"])
+	}
+	if len(firstInbound["users"].([]any)) != 0 {
+		t.Fatalf("empty user snapshot retained users: %#v", firstInbound["users"])
+	}
+	if firstInbound["password"] == "test-server-secret" {
+		t.Fatal("empty-user sentinel must not expose the Xboard server token")
+	}
+}
+
 func TestBuildShadowsocksLegacyInbound(t *testing.T) {
 	in := buildForTest(t, "shadowsocks", ConfigResponse{
 		ServerPort: 8388, Cipher: "aes-128-gcm",
