@@ -218,6 +218,13 @@ func main() {
 func (a *Adapter) endpoint(path string) string {
 	return a.cfg.BaseURL + "/api/v1/server/UniProxy/" + path
 }
+func redactValue(value, secret string) string {
+	if secret == "" {
+		return value
+	}
+	return strings.ReplaceAll(value, secret, "[REDACTED]")
+}
+
 func (x *XClient) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
 	u, err := url.Parse(x.endpoint(path))
 	if err != nil {
@@ -235,7 +242,11 @@ func (x *XClient) request(ctx context.Context, method, path string, body io.Read
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return x.http.Do(req)
+	r, err := x.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Xboard HTTP request failed: %s", redactValue(err.Error(), x.cfg.Token))
+	}
+	return r, nil
 }
 func (x *XClient) endpoint(path string) string {
 	return strings.TrimRight(x.cfg.BaseURL, "/") + "/api/v1/server/UniProxy/" + path
@@ -250,7 +261,7 @@ func (x *XClient) get(path string, out any) error {
 	defer r.Body.Close()
 	if r.StatusCode != 200 {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
-		return fmt.Errorf("Xboard GET %s: HTTP %d: %s", path, r.StatusCode, string(b))
+		return fmt.Errorf("Xboard GET %s: HTTP %d: %s", path, r.StatusCode, redactValue(string(b), x.cfg.Token))
 	}
 	return json.NewDecoder(r.Body).Decode(out)
 }
@@ -268,7 +279,7 @@ func (x *XClient) post(path string, data any) error {
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
-		return fmt.Errorf("Xboard POST %s: HTTP %d: %s", path, r.StatusCode, string(body))
+		return fmt.Errorf("Xboard POST %s: HTTP %d: %s", path, r.StatusCode, redactValue(string(body), x.cfg.Token))
 	}
 	io.Copy(io.Discard, r.Body)
 	return nil
