@@ -1,7 +1,7 @@
 # Build sing-box with V2Ray API stats enabled, then build the adapter.
 FROM golang:1.26.11-bookworm AS singbox-builder
 ARG SINGBOX_REPOSITORY=https://github.com/vchan-ui/sing-box.git
-ARG SINGBOX_COMMIT=e71daf658860eed8a2374aa5d80ba826c6924734
+ARG SINGBOX_COMMIT=0fc466da6719eaee53f314e41cb9190e9a4859b9
 RUN git init /src/sing-box \
  && git -C /src/sing-box remote add origin ${SINGBOX_REPOSITORY} \
  && git -C /src/sing-box fetch --depth 1 origin ${SINGBOX_COMMIT} \
