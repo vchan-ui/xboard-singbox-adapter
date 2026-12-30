@@ -821,19 +821,7 @@ func (a *Adapter) setDeviceSnapshot(snapshot map[string][]string) {
 	}
 }
 
-func (a *Adapter) pushDeviceSnapshotToCore() error {
-	a.mu.Lock()
-	if !a.deviceSnapshotReady {
-		a.mu.Unlock()
-		return nil
-	}
-	users := append([]User(nil), a.users...)
-	snapshot := make(map[string][]string, len(a.deviceSnapshot))
-	for userID, ips := range a.deviceSnapshot {
-		snapshot[userID] = append([]string(nil), ips...)
-	}
-	a.mu.Unlock()
-
+func buildDeviceStateRequest(users []User, snapshot map[string][]string) *v2rayapi.QueryStatsResponse {
 	request := new(v2rayapi.QueryStatsResponse)
 	for _, user := range users {
 		if user.UUID == "" || user.ID <= 0 {
@@ -849,6 +837,23 @@ func (a *Adapter) pushDeviceSnapshotToCore() error {
 			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>" + ip, Value: 1})
 		}
 	}
+	return request
+}
+
+func (a *Adapter) pushDeviceSnapshotToCore() error {
+	a.mu.Lock()
+	if !a.deviceSnapshotReady {
+		a.mu.Unlock()
+		return nil
+	}
+	users := append([]User(nil), a.users...)
+	snapshot := make(map[string][]string, len(a.deviceSnapshot))
+	for userID, ips := range a.deviceSnapshot {
+		snapshot[userID] = append([]string(nil), ips...)
+	}
+	a.mu.Unlock()
+
+	request := buildDeviceStateRequest(users, snapshot)
 	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return err
