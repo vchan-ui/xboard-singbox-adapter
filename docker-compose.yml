@@ -3,7 +3,7 @@ services:
     build:
       context: .
       args:
-        SINGBOX_VERSION: v1.12.0
+        SINGBOX_COMMIT: 4c3baad8a314e0ff1a7b1446af715149718bb7f5
     container_name: xboard-singbox-adapter
     restart: unless-stopped
     env_file: .env
