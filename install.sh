@@ -62,7 +62,10 @@ done
 rm -rf "$INSTALL_DIR/web"
 cp -a "$SOURCE_DIR/web" "$INSTALL_DIR/web"
 mkdir -p "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
-chmod 700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs"
+# The runtime image runs as the unprivileged adapter user (UID/GID 10001).
+# Bind-mounted host directories must be writable/readable by that identity.
+chown -R 10001:10001 "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
+chmod 700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
 
 if [[ ! -f "$INSTALL_DIR/.env" ]]; then
   cat > "$INSTALL_DIR/.env" <<ENV
