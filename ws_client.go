@@ -198,6 +198,7 @@ func (c *XboardWSClient) sendDeviceReport(ctx context.Context, conn *websocket.C
 func normalizeDeviceSnapshot(input map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(input))
 	for userID, ips := range input {
+		out[userID] = []string{}
 		seen := make(map[string]struct{}, len(ips))
 		for _, raw := range ips {
 			ip := normalizeDeviceIP(raw)
