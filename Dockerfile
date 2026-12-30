@@ -1,11 +1,15 @@
 # Build sing-box with V2Ray API stats enabled, then build the adapter.
-FROM golang:1.23-bookworm AS singbox-builder
-ARG SINGBOX_VERSION=v1.12.0
-RUN git clone --depth 1 --branch ${SINGBOX_VERSION} https://github.com/SagerNet/sing-box.git /src/sing-box
+FROM golang:1.26.11-bookworm AS singbox-builder
+ARG SINGBOX_REPOSITORY=https://github.com/vchan-ui/sing-box.git
+ARG SINGBOX_COMMIT=4c3baad8a314e0ff1a7b1446af715149718bb7f5
+RUN git init /src/sing-box \
+ && git -C /src/sing-box remote add origin ${SINGBOX_REPOSITORY} \
+ && git -C /src/sing-box fetch --depth 1 origin ${SINGBOX_COMMIT} \
+ && git -C /src/sing-box checkout --detach FETCH_HEAD
 WORKDIR /src/sing-box
 RUN CGO_ENABLED=0 go build -tags with_v2ray_api -trimpath -ldflags "-s -w" -o /out/sing-box ./cmd/sing-box
 
-FROM golang:1.23-bookworm AS adapter-builder
+FROM golang:1.26.11-bookworm AS adapter-builder
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
