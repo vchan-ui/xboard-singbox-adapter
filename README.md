@@ -378,3 +378,7 @@ Web UI 默认只监听本机。远程查看请使用 SSH 隧道，不要直接�
 - 原生部署与 Docker 部署互不覆盖；现有 `install.sh` 仍保留 Docker Compose 安装方式。
 
 注意：安装脚本不会自动创建 Xboard 节点、配置 DNS / 云防火墙或签发证书。真实协议握手、流量入账和重启恢复必须在目标 Windows / Linux 系统分别完成测试。
+
+
+The adapter also sends a metadata-only `SyncDeviceLimits` update on every successful user poll. This updates plan/device-limit changes and removes deleted users' device policy without refreshing the WebSocket global-IP snapshot age; only `sync.devices` refreshes that snapshot. Empty user snapshots clear all device-limit policies. A user removed from the active `/user` response is removed from the generated inbound config (which restarts sing-box and closes existing sessions) as well as the Core policy maps.
+
