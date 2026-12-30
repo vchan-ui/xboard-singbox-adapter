@@ -60,11 +60,15 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 1. 通过本机 V2Ray Stats gRPC 的 `QueryOnlineIPs` 查询当前连接快照。
 2. 将 sing-box 用户 UUID 映射为 Xboard 数字用户 ID。
 3. 调用 `POST /api/v1/server/UniProxy/alive`，上报每个用户当前 IP；已知但无活动连接的用户以空数组上报，清理该节点的旧设备记录。
-4. 通过 Xboard 的 `alivelist` / 用户设备信息核对在线 IP 与设备数量。
+4. 通过 Xboard 用户设备页面核对在线 IP；`alivelist` 只返回设备数量，不返回 IP 集合，不能单独用它判断某个 IP 是否已登记。
 
 验收时至少覆盖：同一用户多连接同 IP 去重、同一用户多 IP、IPv4 / IPv6、连接断开后清理、Adapter 重启后重新上报，以及多个用户互不串号。不要仅凭 gRPC 查询成功就认定面板已正确更新。
 
-## 6. 用户管理控制设计\n\n用户限速和设备限制的正确性约束、跨节点准入要求及实现顺序见 [`USER_CONTROL_DESIGN.md`](USER_CONTROL_DESIGN.md)。特别注意：`alivelist` 目前只返回在线设备数量，不返回已登记 IP，不能仅凭数量拒绝连接，否则会错误阻止已登记设备重连。在线 IP `/alive` 上报目前只负责同步状态，不等于设备限制已经生效。\n\n## 7. 已知限制
+## 6. 用户管理控制设计
+
+实现状态、数据同步链路和一致性边界见 [`USER_CONTROL_DESIGN.md`](USER_CONTROL_DESIGN.md)。当前开发分支已将用户级双向限速和基于 WebSocket 全局 IP 快照的设备准入接入 Core；这不等于已经完成真实面板或多 VPS 生产验收。`alivelist` 只返回设备数量，不返回 IP 集合；Core 的设备识别依赖 NodeWorker WebSocket 的 `sync.devices` 全局 IP 快照，而不是单凭 `alivelist` 数量作拒绝判断。
+
+## 8. 已知限制
 
 - Windows / Linux 安装脚本只负责部署与启动，不会自动创建面板节点、配置 DNS / 云防火墙或签发 TLS 证书。
 - Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
@@ -72,7 +76,7 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 - 真实协议握手和 Cedar/Xboard 流量入账必须在目标系统分别验收。
 
 
-## 6. 跨节点设备限制（需 Xboard WebSocket）
+## 7. 跨节点设备限制（需 Xboard WebSocket）
 
 1. 在测试面板确认 NodeWorker WebSocket 实际监听地址和端口。
 2. 在 Adapter 的 `.env` 配置 `XBOARD_WS_URL` 和独立的 `XBOARD_WS_TOKEN`，重启服务。
@@ -88,7 +92,7 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 **一致性说明：** 本实现使用 Xboard 的全局设备快照和节点内 reservation。不同节点同时接入同一用户的新 IP 时仍可能出现短暂竞态；若业务要求跨节点严格硬限制，必须在 Xboard 增加 Redis 原子 check-and-reserve 接口，并让节点在转发前调用该接口。当前版本不得标注为跨节点强一致限额。
 
 
-## 8. 用户级双向限速验收
+## 9. 用户级双向限速验收
 
 代码层测试覆盖 Mbps 换算、策略 RPC 解析、动态更新、取消限速和用户移除。取得 VPS 后，还必须在真实节点执行：
 
@@ -100,11 +104,12 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 
 实测前不要将限速标记为生产验收通过。
 
-### User disablement, deletion, and device-limit changes
+## 10. 用户禁用、删除与设备限制变更
 
-1. Keep a user active and confirm the adapter's `/user` response includes that UUID.
-2. Change only that user's `device_limit` and wait for one adapter poll. Confirm the Core receives `SyncDeviceLimits`; the global device snapshot age must not be refreshed by this metadata-only RPC.
-3. Remove/disable the user so the active `/user` response no longer includes the UUID. Confirm the generated inbound config changes and sing-box restarts; existing sessions on that process are closed.
-4. Confirm the next `SyncDeviceLimits` request omits the removed UUID, clearing its Core device IP/limit/reservation state. The speed-limit sync must also omit it, removing its limiter.
-5. Confirm an empty active-user response sends empty device-limit and speed-limit snapshots. For Shadowsocks, the generated empty-user inbound must use a stable, unpublished sentinel password rather than the previous user's credential.
-6. Confirm the WebSocket's next `sync.devices` event restores the global IP snapshot after a Core restart. Until that fresh snapshot arrives, device admission remains fail-open; a metadata-only limit update must never make an old global snapshot fresh again.
+1. 确认测试用户出现在 Xboard 的有效 `/user` 响应中。
+2. 仅修改该用户的 `device_limit`，等待 Adapter 完成一次用户轮询；确认 Core 收到 `SyncDeviceLimits`，且全局设备快照时间没有因此刷新。
+3. 在面板禁用或删除用户，并确认该用户从有效 `/user` 响应中消失。若面板仍返回该用户，先核对该 fork 的过滤行为，不能假定 Adapter 能识别未提供的状态字段。
+4. 确认 Adapter 更新 inbound 配置（如配置有变化则重启 sing-box），并发送不包含该 UUID 的设备限制和限速策略；Core 应清理该用户的设备 IP、reservation 和 limiter。
+5. 确认空用户列表会发送空设备限制和限速策略快照；Shadowsocks 空用户配置不得保留上一位用户的凭据。
+6. 确认 WebSocket 重新认证后，Core 只有收到新的 `sync.devices` 才恢复设备准入检查；元数据更新不得使旧快照重新变为有效。
+
