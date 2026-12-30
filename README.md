@@ -18,14 +18,15 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 - 根据节点类型生成 sing-box inbound 配置。
 - 先运行 `sing-box check` 校验候选配置，再替换配置并启动 / 重启 sing-box。
 - 启用 sing-box V2Ray API 用户级统计，并将 UUID 对应到 Xboard 用户 ID。
+- 可选连接 Xboard NodeWorker WebSocket：独立配置 WS URL / 面板 `server_token`，完成节点认证、`ping`/`pong`、全局 `sync.devices` 快照接收、`request.devices` 请求及本节点 `report.devices` 上报；断线自动重连。
 - 按统计增量调用 UniProxy `push` API；本地保存统计快照，降低进程重启后重复入账的风险。
 - 每台 VPS 使用独立的 Node ID、节点类型、端口和证书配置。
 
 **当前尚未实现或尚未验证：**
 
 - Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
-- 在线 IP 上报已接入开发分支：Adapter 通过定制 sing-box V2Ray Stats gRPC 查询当前认证用户 IP，并向 UniProxy `/alive` 上报；设备数量限制仍未实现。
-- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；开发分支已增加 `/alive` 在线 IP 上报，但仍需真实面板联调；设备数量限制尚未实现。
+- 本节点在线 IP 已通过 UniProxy `/alive` 上报；开发分支新增 Xboard WebSocket 跨节点设备快照同步客户端。**sing-box Core 尚未消费该快照，设备准入 / 设备数量限制仍未实现**，多节点并发超限也尚未解决。
+- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；`/alive` 与 WebSocket 设备同步仍需真实面板联调；设备数量限制尚未实现。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
 
@@ -44,7 +45,8 @@ Cedar / Xboard
                  ├─ 生成并校验 sing-box 配置
                  ├─ 拉取用户 / 推送流量增量
                  ├─ 本机 V2Ray Stats API（流量统计）
-                 └─ 定制 QueryOnlineIPs RPC（在线 IP 快照）
+                 ├─ 定制 QueryOnlineIPs RPC（本机在线 IP 快照）
+                 └─ Xboard NodeWorker WebSocket（跨节点设备快照同步）
                               │
                               ▼
                        sing-box inbound
