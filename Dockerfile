@@ -1,7 +1,7 @@
 # Build sing-box with V2Ray API stats enabled, then build the adapter.
 FROM golang:1.26.11-bookworm AS singbox-builder
 ARG SINGBOX_REPOSITORY=https://github.com/vchan-ui/sing-box.git
-ARG SINGBOX_COMMIT=51cd4f82c497464c3aed4b99ca77eccd15033681
+ARG SINGBOX_COMMIT=6c2c6f4ead13794da5e66737d4bbc8a4f7ecca1b
 RUN git init /src/sing-box \
  && git -C /src/sing-box remote add origin ${SINGBOX_REPOSITORY} \
  && git -C /src/sing-box fetch --depth 1 origin ${SINGBOX_COMMIT} \
@@ -13,7 +13,7 @@ FROM golang:1.26.11-bookworm AS adapter-builder
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
-COPY main.go web.go ./
+COPY main.go web.go ws_client.go ./
 COPY web ./web
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/xboard-adapter .
 
