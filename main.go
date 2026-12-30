@@ -339,6 +339,9 @@ func (a *Adapter) syncOnce() (retErr error) {
 	a.users = append([]User(nil), u.Users...)
 	a.mu.Unlock()
 
+	if err := a.pushUserDeviceLimitsToCore(); err != nil {
+		log.Printf("sync Xboard user device limits to sing-box: %v", err)
+	}
 	if err := a.pushUserSpeedLimitsToCore(); err != nil {
 		log.Printf("sync Xboard user speed limits to sing-box: %v", err)
 	}
@@ -895,6 +898,37 @@ func validateUserLimits(users []User) error {
 		if user.DeviceLimit < 0 {
 			return fmt.Errorf("user %q has negative device_limit %d", user.UUID, user.DeviceLimit)
 		}
+	}
+	return nil
+}
+
+func buildDeviceLimitsRequest(users []User) *v2rayapi.QueryStatsResponse {
+	request := new(v2rayapi.QueryStatsResponse)
+	for _, user := range users {
+		if user.UUID == "" {
+			continue
+		}
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "limit>>>" + user.UUID, Value: int64(user.DeviceLimit)})
+	}
+	return request
+}
+
+func (a *Adapter) pushUserDeviceLimitsToCore() error {
+	a.mu.Lock()
+	users := append([]User(nil), a.users...)
+	a.mu.Unlock()
+
+	request := buildDeviceLimitsRequest(users)
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/SyncDeviceLimits", request, response); err != nil {
+		return fmt.Errorf("sync Xboard device limits with sing-box Core: %w", err)
 	}
 	return nil
 }
