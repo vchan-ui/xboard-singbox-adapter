@@ -27,7 +27,7 @@
 
 - 已核对当前 Cedar/Xboard 源码：`User` / `Plan` 模型注释及迁移注释均定义 `speed_limit` 为 Mbps，`0` 表示不限速。Adapter 将其校验为非负 32 位无符号范围后再同步。
 - 限速挂载在认证用户的数据传输路径，上传 / 下载分别使用令牌桶；TCP `net.Conn`、UDP `PacketConn` 与 TUN `FlowTracker` 均接入共享用户 limiter。
-- 多连接共享每用户上传 / 下载预算，不为每条连接单独分配完整额度。
+- 多连接共享每用户上传 / 下载预算，不为每条连接单独分配完整额度。当前预算由每个 sing-box Core 进程本地维护；多个节点之间不会合并成一个全局总带宽预算。若需要跨节点全局限速，必须另建 Redis 等共享令牌桶。
 - 独立 gRPC `SyncUserSpeedLimits` 接收 `speed>>>{uuid}` 策略；动态更新会替换共享 limiter 的速率，0 表示不限速，用户从同步列表消失时清除 limiter。
 - TCP 流、UDP PacketConn 与 tun Flow 等数据路径都要覆盖或明确列出不支持范围。
 
