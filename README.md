@@ -25,7 +25,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 **当前尚未实现或尚未验证：**
 
 - Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
-- 本节点在线 IP 已通过 UniProxy `/alive` 上报；开发分支新增 Xboard WebSocket 跨节点设备快照同步客户端。**sing-box Core 尚未消费该快照，设备准入 / 设备数量限制仍未实现**，多节点并发超限也尚未解决。
+- 本节点在线 IP 已通过 UniProxy `/alive` 上报；开发分支新增 Xboard WebSocket 跨节点设备快照同步客户端。sing-box Core 已接入快照准入检查：对 TCP / UDP 路由按用户 UUID 与来源 IP 去重，使用本机 reservation 防止同节点并发连接绕过限制；快照超过 90 秒会 fail-open。由于 Xboard 当前接口不是原子预留，多节点同时出现新 IP 时仍可能短暂超限，不能宣称强一致。
 - 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；`/alive` 与 WebSocket 设备同步仍需真实面板联调；设备数量限制尚未实现。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
@@ -64,6 +64,17 @@ Cedar / Xboard
 | VMess | `vmess` | TCP（无 header 混淆）、WebSocket、gRPC、HTTPUpgrade；TLS 参数需核对 |
 | TUIC | `tuic` | UUID / password 用户认证；要求有效的 TLS server name |
 | AnyTLS | `anytls` | UUID 密码认证；要求有效的 TLS server name |
+
+### Xboard WebSocket 设备同步与限制
+
+启用跨节点设备限制时，需要在 `.env` 中额外配置：
+
+- `XBOARD_WS_URL`：Xboard `NodeWorker` 实际监听的 WebSocket 地址，必须带端口，例如 `wss://panel.example.com:PORT`；不要猜端口，应使用面板部署时配置的监听端口。
+- `XBOARD_WS_TOKEN`：面板后台 `server_token`，用于 `NodeWorker` WebSocket 节点认证。它与 UniProxy HTTP Token 分开配置；若两者确实相同，也请显式填写。
+
+Adapter 在初次拉取用户后启动 WebSocket，认证成功后请求全局设备快照，并持续上报本节点 IP。sing-box Core 接收快照与每个用户的 `device_limit`，在已认证连接进入 TCP / UDP 路由前检查新来源 IP。设备按 IP 去重，与 Xboard `DeviceStateService` 的计数方式一致。未配置 WebSocket 时设备限制不启用。
+
+**一致性边界：** Core 在每个节点内做并发 reservation，但 Xboard `sync.devices` 是最终一致快照，不是跨节点原子预留。因此两个不同节点同时接入同一用户的新 IP，仍存在短暂竞态。快照超过 90 秒时为避免错误拒绝，Core 会 fail-open。严格全局硬限制需要 Xboard 提供原子 check-and-reserve 接口。
 
 ### 传输层
 
