@@ -42,7 +42,7 @@ type XClient struct {
 type User struct {
 	ID          int64  `json:"id"`
 	UUID        string `json:"uuid"`
-	SpeedLimit  int64  `json:"speed_limit"`
+	SpeedLimit  int64  `json:"speed_limit"` // Xboard speed_limit is Mbps; zero means unlimited.
 	DeviceLimit int    `json:"device_limit"`
 }
 type UserResponse struct {
@@ -857,6 +857,7 @@ func buildDeviceStateRequest(users []User, snapshot map[string][]string) *v2raya
 			continue
 		}
 		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "limit>>>" + user.UUID, Value: int64(user.DeviceLimit)})
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "speed>>>" + user.UUID, Value: user.SpeedLimit})
 		ips := snapshot[strconv.FormatInt(user.ID, 10)]
 		if len(ips) == 0 {
 			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>", Value: 1})
