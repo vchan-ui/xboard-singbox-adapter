@@ -67,7 +67,7 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 
 - Windows / Linux 安装脚本只负责部署与启动，不会自动创建面板节点、配置 DNS / 云防火墙或签发 TLS 证书。
 - Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
-- SOCKS5 节点当前不支持 inbound TLS；Shadowsocks plugin、部分 VMess 传输和用户级限速仍不在完整支持范围。跨节点设备数量限制已接入开发分支，但必须配置 Xboard WebSocket，且仍需在真实多节点环境完成验收。在线 IP `/alive` 作为 WebSocket 断线期间的回退路径。
+- SOCKS5 节点当前不支持 inbound TLS；Shadowsocks plugin、部分 VMess 传输仍不在完整支持范围。跨节点设备数量限制已接入开发分支，必须配置 Xboard WebSocket，且仍需真实多节点验收。用户级双向限速已接入 Core，Xboard `speed_limit` 以 Mbps 为单位、0 表示不限速；Adapter 通过独立 gRPC `SyncUserSpeedLimits` 同步，覆盖 TCP、UDP 和 TUN Flow。在线 IP `/alive` 作为 WebSocket 断线期间的设备状态回退路径。
 - 真实协议握手和 Cedar/Xboard 流量入账必须在目标系统分别验收。
 
 
