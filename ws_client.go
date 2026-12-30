@@ -33,6 +33,7 @@ type XboardWSClient struct {
 	NodeID    int64
 	Report    func(context.Context) (map[string][]string, error)
 	OnDevices func(map[string][]string)
+	OnState   func(bool)
 }
 
 func (c *XboardWSClient) Run(ctx context.Context) {
@@ -120,6 +121,11 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 	reportTicker := time.NewTicker(xboardWSReportEvery)
 	defer reportTicker.Stop()
 	authenticated := false
+	defer func() {
+		if authenticated && c.OnState != nil {
+			c.OnState(false)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -154,6 +160,9 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 					return fmt.Errorf("Xboard authenticated unexpected node ID %d (configured %d)", data.NodeID, c.NodeID)
 				}
 				authenticated = true
+				if c.OnState != nil {
+					c.OnState(true)
+				}
 				if err := c.sendDeviceReport(ctx, conn); err != nil {
 					return err
 				}
