@@ -48,6 +48,34 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_SERVER
 
 浏览器打开 `http://127.0.0.1:9090`。
 
+
+## Linux Docker Compose 部署（保留的旧部署方式）
+
+适用于已安装 Docker Engine 与 Docker Compose Plugin 的 Linux VPS。先安装 Docker（参见 [Docker 官方安装文档](https://docs.docker.com/engine/install/)），然后运行仓库提供的交互式安装脚本：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install.sh -o install.sh
+sudo bash install.sh
+```
+
+脚本会提示输入 Xboard 面板基础地址、UniProxy `server_token`、Node ID 和节点类型，生成权限受限的 `.env`，下载项目到 `/opt/xboard-singbox-adapter`，然后执行 `docker compose up -d --build`。首次构建会下载 Go 依赖和 sing-box 源码，需要预留磁盘空间及网络时间。
+
+部署完成后：
+
+```bash
+cd /opt/xboard-singbox-adapter
+docker compose ps
+docker compose logs -f --tail=200
+docker compose restart
+docker compose down
+```
+
+Compose 配置使用 host 网络模式；Web UI 默认绑定 `127.0.0.1:9090`。远程访问建议使用前文 SSH 隧道，不要直接将管理端口暴露到公网。TLS 证书放在 `/opt/xboard-singbox-adapter/certs/`，容器内只读挂载。
+
+也可手动部署：下载仓库源码，复制 `.env.example` 为 `.env`，填写 `XBOARD_BASE_URL`、`XBOARD_SERVER_TOKEN`、`XBOARD_NODE_ID`、`XBOARD_NODE_TYPE`，再运行 `docker compose up -d --build`。保护好 `.env`，不要提交真实 Token。
+
+**版本提醒：**安装脚本当前从 `main` 分支获取源码；它不会自动安装本对话所用的开发分支。要测试开发分支功能，需先切换到对应分支并核对 Compose 文件、Core commit pin 与配置，不要把 main 分支安装结果视为开发分支构建。
+
 ## 配置和安全
 
 - .env 保存面板 Token，Linux 权限为 0600；Windows ACL 限制到当前用户和 SYSTEM。仍应把安装目录视为敏感目录。
