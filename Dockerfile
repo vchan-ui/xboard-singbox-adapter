@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 go build -tags with_v2ray_api -trimpath -ldflags "-s -w" -o /o
 
 FROM golang:1.26.11-bookworm AS adapter-builder
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 COPY main.go web.go ws_client.go ./
 COPY web ./web
