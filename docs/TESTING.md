@@ -3,14 +3,6 @@
 本文用于验证 v0.5.0 原生安装包和安装流程。CI 编译及打包成功不等于目标操作系统真实运行验收通过；仍需在 Windows / Linux 目标机器上完成安装、节点连接、流量入账和重启恢复测试。
 
 
-### User disablement, deletion, and device-limit changes
-
-1. Keep a user active and confirm the adapter's `/user` response includes that UUID.
-2. Change only that user's `device_limit` and wait for one adapter poll. Confirm the Core receives `SyncDeviceLimits`; the global device snapshot age must not be refreshed by this metadata-only RPC.
-3. Remove/disable the user so the active `/user` response no longer includes the UUID. Confirm the generated inbound config changes and sing-box restarts; existing sessions on that process are closed.
-4. Confirm the next `SyncDeviceLimits` request omits the removed UUID, clearing its Core device IP/limit/reservation state. The speed-limit sync must also omit it, removing its limiter.
-5. Confirm an empty active-user response sends empty device-limit and speed-limit snapshots. For Shadowsocks, the generated empty-user inbound must use a stable, unpublished sentinel password rather than the previous user's credential.
-6. Confirm the WebSocket's next `sync.devices` event restores the global IP snapshot after a Core restart. Until that fresh snapshot arrives, device admission remains fail-open; a metadata-only limit update must never make an old global snapshot fresh again.
 ## 1. 测试前提
 
 - 使用独立 Cedar/Xboard 测试节点和测试账号。
@@ -107,3 +99,12 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 5. 在多个节点分别测试：当前限速器是每个 Core 进程本地的共享预算，不是跨节点的全局总带宽预算。
 
 实测前不要将限速标记为生产验收通过。
+
+### User disablement, deletion, and device-limit changes
+
+1. Keep a user active and confirm the adapter's `/user` response includes that UUID.
+2. Change only that user's `device_limit` and wait for one adapter poll. Confirm the Core receives `SyncDeviceLimits`; the global device snapshot age must not be refreshed by this metadata-only RPC.
+3. Remove/disable the user so the active `/user` response no longer includes the UUID. Confirm the generated inbound config changes and sing-box restarts; existing sessions on that process are closed.
+4. Confirm the next `SyncDeviceLimits` request omits the removed UUID, clearing its Core device IP/limit/reservation state. The speed-limit sync must also omit it, removing its limiter.
+5. Confirm an empty active-user response sends empty device-limit and speed-limit snapshots. For Shadowsocks, the generated empty-user inbound must use a stable, unpublished sentinel password rather than the previous user's credential.
+6. Confirm the WebSocket's next `sync.devices` event restores the global IP snapshot after a Core restart. Until that fresh snapshot arrives, device admission remains fail-open; a metadata-only limit update must never make an old global snapshot fresh again.
