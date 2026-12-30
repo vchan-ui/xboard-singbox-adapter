@@ -56,6 +56,17 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_SERVER
 - 安装脚本默认下载 GitHub Latest Release；也可用 PowerShell 参数 `-Version v0.5.0` 或 Linux 环境变量 `VERSION=v0.5.0` 固定版本。v0.5.0 发行包已包含对应平台安装脚本和部署文档；脚本默认下载 Latest Release，也可固定版本。
 - 首次只使用独立测试节点和测试账号。具体验收步骤见 [平台测试文档](TESTING.md)。
 
+### 启用跨节点设备数量限制
+
+安装脚本不会猜测 Xboard WebSocket 监听端口。先确认面板 `NodeWorker` 的实际监听地址，然后编辑安装目录 `.env`，增加：
+
+```dotenv
+XBOARD_WS_URL=wss://panel.example.com:实际端口
+XBOARD_WS_TOKEN=面板后台的server_token
+```
+
+`XBOARD_WS_TOKEN` 是 NodeWorker 认证使用的后台 `server_token`；若它与 UniProxy HTTP Token 相同，也必须在这个变量中显式配置。重启 Adapter 后，查看日志中的 `Xboard WebSocket device synchronization enabled`，并确认无认证错误。未配置这两个变量时，设备数量限制保持关闭。
+
 ## 与现有 Docker 部署的关系
 
 现有 `install.sh` 仍然保留，继续用于 Docker Compose 部署。Windows 原生脚本和 Linux systemd 脚本是新增路径，不会覆盖现有 Docker 用户配置。
