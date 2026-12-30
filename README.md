@@ -128,62 +128,85 @@ docker compose version
 
 每台 VPS 只填写自己对应的 Node ID 和节点类型，不要把不同节点的配置混用。首次测试建议只绑定测试用户组。
 
-## 5. 一键安装
+## 5. 一键安装（Windows / Linux / Docker）
 
-### 第一步：安装 Docker
+当前已发布的原生安装包版本为 **v0.5.0**，支持 Windows 10/11 x64、Debian/Ubuntu Linux amd64 和 arm64。原生安装不需要在目标机器安装 Go 或 Docker；Linux 原生方式使用 systemd。若要使用本开发分支新增的用户限速、设备策略等功能，请注意这些改动尚未进入 v0.5.0 Release，不能通过下面的 Release 安装命令获得。
 
-如果系统尚未安装 Docker，请按 Docker 官方文档安装：
+**安装前准备：**先在 Cedar/Xboard 创建节点，准备面板基础地址、UniProxy `server_token`、Node ID、节点类型。建议先用独立测试节点和测试账号。安装脚本不会创建面板节点、申请 TLS 证书、配置 DNS 或开放云防火墙端口。
 
-- Docker Engine: https://docs.docker.com/engine/install/
-- Docker Compose Plugin: https://docs.docker.com/compose/install/linux/
+### 方式 A：Linux 原生一键安装（推荐 VPS）
 
-### 第二步：下载并运行安装脚本
+适用于 Debian 12/13、Ubuntu 22.04/24.04，支持 amd64 / arm64，要求 systemd：
 
-在每台 VPS 分别执行：
+```bash
+curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install-linux.sh | sudo bash
+```
+
+安装程序会自动识别 CPU 架构、下载 GitHub Latest Release 对应安装包，交互填写面板地址、Token、Node ID 和节点类型，并创建 systemd 服务。默认安装目录为 `/opt/xboard-singbox-adapter`。
+
+安装后管理命令：
+
+```bash
+sudo systemctl status xboard-singbox-adapter
+sudo journalctl -u xboard-singbox-adapter -f
+sudo systemctl restart xboard-singbox-adapter
+sudo systemctl stop xboard-singbox-adapter
+```
+
+固定安装 v0.5.0（而不是 Latest Release）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/v0.5.0/install-linux.sh | sudo VERSION=v0.5.0 bash
+```
+
+### 方式 B：Windows 原生一键安装
+
+适用于 Windows 10 / 11 x64，在 PowerShell 中执行：
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+$installer = Join-Path $env:TEMP "install-xboard-adapter.ps1"
+Invoke-WebRequest "https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install-windows.ps1" -OutFile $installer
+& $installer
+```
+
+安装程序会下载 Windows AMD64 Release 包，交互填写面板地址、Token、Node ID 和节点类型。默认目录为 `%LOCALAPPDATA%\\XboardSingboxAdapter`，无需安装 Go 或 Docker。
+
+安装后在该目录使用：
+- 启动：`start.bat`
+- 停止：`stop.bat`
+- 管理界面：`http://127.0.0.1:9090`
+
+固定安装 v0.5.0 时，将上面脚本 URL 中的 `/main/` 改为 `/v0.5.0/`。
+
+### 方式 C：Linux Docker Compose 安装
+
+适用于已安装 Docker Engine 和 Docker Compose Plugin 的 Linux VPS。先按 [Docker 官方文档](https://docs.docker.com/engine/install/) 安装 Docker，再执行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install.sh -o install.sh
 sudo bash install.sh
 ```
 
-脚本会交互式询问：
+该方式从仓库 main 分支下载源码并在本机 Docker 构建，默认目录为 `/opt/xboard-singbox-adapter`。首次构建需要下载 Go 依赖及 sing-box 源码，耗时取决于网络和 VPS 性能。该脚本与 Windows / Linux 原生安装脚本是不同部署方式，不要在同一目录混合安装。
 
-1. **Xboard 面板基础地址**：例如 `https://panel.example.com`，只填写面板基础 URL，不要附加 `/api/v1/server/UniProxy`。
-2. **server_token**：输入时不回显。
-3. **Node ID**：填写当前 VPS 对应的 Cedar/Xboard 节点 ID。
-4. **节点类型**：从 `vless`、`trojan`、`hysteria`、`socks`、`shadowsocks`、`vmess`、`tuic`、`anytls` 中选择。
+### TLS 证书配置
 
-脚本会下载 main 分支代码、创建 `/opt/xboard-singbox-adapter`、生成权限为 `600` 的 `.env`，并执行 Docker Compose 构建和启动。若目录中已有 `.env`，脚本不会覆盖它。
+TLS 节点需要自行准备与节点域名匹配的证书和私钥：
+- Linux / Docker：安装目录下的 `certs/fullchain.pem` 和 `certs/privkey.pem`。
+- Windows：安装目录下的 `certs\\fullchain.pem` 和 `certs\\privkey.pem`。
 
-> 安装脚本要求先安装 Docker 和 Docker Compose Plugin。首次构建需要下载依赖，耗时取决于 VPS 网络和 CPU。
+VLESS Reality 使用 Reality 参数，不要将 Reality 私钥当作普通 TLS 证书私钥。安装脚本不会自动签发证书。
 
-### 第三步：放置证书（TLS 节点）
+### Web UI 远程访问
 
-默认宿主机证书目录：
-
-```text
-/opt/xboard-singbox-adapter/certs/fullchain.pem
-/opt/xboard-singbox-adapter/certs/privkey.pem
-```
-
-默认容器内路径：
-
-```dotenv
-TLS_CERT_FILE=/etc/xboard/certs/fullchain.pem
-TLS_KEY_FILE=/etc/xboard/certs/privkey.pem
-```
-
-将匹配节点域名的证书和私钥放入对应目录，并限制私钥文件权限。VLESS Reality 使用的是 Reality 参数，不要把 Reality 私钥当作 TLS 证书私钥。
-
-### 第四步：检查服务
+Web UI 默认只监听本机 `127.0.0.1:9090`。推荐使用 SSH 隧道，不要直接将管理端口暴露到公网：
 
 ```bash
-cd /opt/xboard-singbox-adapter
-docker compose ps
-docker compose logs -f --tail=200
+ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
 ```
 
-检查 Adapter 是否成功获取 config / user、生成配置、通过 `sing-box check` 并启动 sing-box。再使用测试账号进行真实连接和小流量测试，确认面板有正确的流量增量。
+然后在本地浏览器打开 `http://127.0.0.1:9090`。更多细节见 [Windows / Linux 安装指南](docs/INSTALL.md)。
 
 ## 6. 环境变量
 
@@ -335,50 +358,8 @@ docker compose logs --tail=300
 **免责声明：** 本项目是 Cedar/Xboard 与 sing-box 的实验性集成适配代码。不同 Xboard fork 的 UniProxy 响应字段可能存在差异，部署者必须在自己的测试环境完成兼容性、安全性和流量统计验证。
 
 
-## 14. Windows / Linux 原生一键部署（v0.5.0 起）
+## 14. Windows / Linux 原生一键部署
 
-除现有 Docker Compose 方案外，v0.5.0 提供原生部署路径：Windows x64 使用 PowerShell 安装脚本；Linux amd64 / arm64 使用 systemd 安装脚本。原生方式不需要目标机器安装 Go 或 Docker。v0.5.0 Release 已将对应平台安装脚本和文档打入发行包。
-
-### Windows 10 / 11 x64
-
-在 PowerShell 执行：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-$script = "$env:TEMP\install-xboard-adapter.ps1"
-Invoke-WebRequest "https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install-windows.ps1" -OutFile $script
-& $script
-```
-
-默认安装到 `%LOCALAPPDATA%\XboardSingboxAdapter`，交互填写面板基础地址、Token、Node ID 和节点类型。脚本生成受当前用户与 SYSTEM ACL 保护的 `.env`，创建 `start.bat` / `stop.bat` 并启动 Adapter。管理界面为 `http://127.0.0.1:9090`。
-
-### Linux Debian / Ubuntu amd64 / arm64
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/vchan-ui/xboard-singbox-adapter/main/install-linux.sh -o install-linux.sh
-sudo bash install-linux.sh
-```
-
-脚本识别 CPU 架构、下载对应 Release 压缩包、交互生成权限为 0600 的 `.env`，并注册 systemd 服务。常用命令：
-
-```bash
-systemctl status xboard-singbox-adapter
-journalctl -u xboard-singbox-adapter -f
-systemctl restart xboard-singbox-adapter
-systemctl stop xboard-singbox-adapter
-```
-
-Web UI 默认只监听本机。远程查看请使用 SSH 隧道，不要直接公开 9090 端口。
-
-### 测试与验收
-
-- 安装教程：[`docs/INSTALL.md`](docs/INSTALL.md)
-- Windows / Linux 验收清单：[`docs/TESTING.md`](docs/TESTING.md)
-- Release 包提供 `SHA256SUMS`，下载后可校验文件完整性。
-- 原生部署与 Docker 部署互不覆盖；现有 `install.sh` 仍保留 Docker Compose 安装方式。
-
-注意：安装脚本不会自动创建 Xboard 节点、配置 DNS / 云防火墙或签发证书。真实协议握手、流量入账和重启恢复必须在目标 Windows / Linux 系统分别完成测试。
-
+Windows x64 与 Linux amd64 / arm64 的原生安装命令已集中在 [第 5 节：一键安装](#5-一键安装windows--linux--docker)，避免 README 出现两套可能不一致的命令。安装包内容、参数、Web UI 和设备同步配置详见 [安装指南](docs/INSTALL.md) 与 [测试指南](docs/TESTING.md)。
 
 Adapter 在每次成功拉取用户后，都会通过独立的 `SyncDeviceLimits` RPC 同步设备数量策略。套餐 / 设备上限变更和用户删除会及时更新 Core 策略，但不会刷新 WebSocket 全局 IP 快照的有效期；只有新的 `sync.devices` 才会刷新快照。空用户列表会清空设备限制策略。若用户已从有效 `/user` 响应中移除，其 inbound 配置也会更新并重启 sing-box，关闭该进程上的现有会话，同时清除 Core 中该用户的设备策略。
-
