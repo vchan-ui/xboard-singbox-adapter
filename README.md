@@ -190,6 +190,31 @@ sudo bash install.sh
 
 该方式从仓库 main 分支下载源码并在本机 Docker 构建，默认目录为 `/opt/xboard-singbox-adapter`。首次构建需要下载 Go 依赖及 sing-box 源码，耗时取决于网络和 VPS 性能。该脚本与 Windows / Linux 原生安装脚本是不同部署方式，不要在同一目录混合安装。
 
+脚本会交互写入 `.env`，并自动执行 `docker compose up -d --build`。如果需要手动管理容器：
+
+```bash
+cd /opt/xboard-singbox-adapter
+
+# 查看 Compose 配置并检查变量
+docker compose config
+
+# 构建并后台启动
+docker compose up -d --build
+
+# 查看容器状态和实时日志
+docker compose ps
+docker compose logs -f --tail=200
+
+# 重启 / 停止
+docker compose restart
+docker compose down
+```
+
+也可以不运行安装脚本，手动下载源码后配置 `.env` 再执行 Compose；至少需要设置 `XBOARD_BASE_URL`、`XBOARD_SERVER_TOKEN`、`XBOARD_NODE_ID`、`XBOARD_NODE_TYPE`。可从仓库复制 `.env.example` 后编辑。不要把真实 Token 提交到 Git。
+
+**注意：**上面的自动安装脚本固定从 `main` 分支取源码。当前开发分支尚未发布为正式安装版本；若要测试开发分支功能，需要先明确切换源码分支并核对其 Compose 文件与 Core 版本，不要把 main/Release 安装结果当成开发分支版本。
+
+
 ### TLS 证书配置
 
 TLS 节点需要自行准备与节点域名匹配的证书和私钥：
