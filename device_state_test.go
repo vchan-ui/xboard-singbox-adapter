@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"net"
 	"sync/atomic"
 	"testing"
 
 	"github.com/sagernet/sing-box/experimental/v2rayapi"
-	"github.com/sagernet/sing-box/option"
 	"google.golang.org/grpc"
 )
 
@@ -42,10 +42,22 @@ func TestWebSocketDisconnectInvalidatesCoreDeviceSnapshotOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := grpc.NewServer()
-	stats := v2rayapi.NewStatsService(option.V2RayStatsServiceOptions{Enabled: true})
 	var invalidations atomic.Int32
-	stats.SetDeviceStateInvalidator(func() { invalidations.Add(1) })
-	v2rayapi.RegisterStatsServiceServer(server, stats)
+	server.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "v2ray.core.app.stats.command.StatsService",
+		HandlerType: (*interface{})(nil),
+		Methods: []grpc.MethodDesc{{
+			MethodName: "InvalidateDeviceState",
+			Handler: func(_ interface{}, ctx context.Context, dec func(interface{}) error, _ grpc.UnaryServerInterceptor) (interface{}, error) {
+				request := new(v2rayapi.QueryStatsResponse)
+				if err := dec(request); err != nil {
+					return nil, err
+				}
+				invalidations.Add(1)
+				return &v2rayapi.QueryStatsResponse{}, nil
+			},
+		}},
+	}, new(struct{}))
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()
 
