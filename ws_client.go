@@ -79,6 +79,11 @@ func (c *XboardWSClient) endpoint() (string, error) {
 	return u.String(), nil
 }
 
+type wsReadResult struct {
+	message []byte
+	err error
+}
+
 func (c *XboardWSClient) runSession(ctx context.Context) error {
 	endpoint, err := c.endpoint()
 	if err != nil {
@@ -93,81 +98,94 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(xboardWSReadTimeout))
+	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+
+	readResults := make(chan wsReadResult, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			_, message, readErr := conn.ReadMessage()
+			select {
+			case readResults <- wsReadResult{message: message, err: readErr}:
+			case <-done:
+				return
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+
+	reportTicker := time.NewTicker(xboardWSReportEvery)
+	defer reportTicker.Stop()
 	authenticated := false
-	lastReport := time.Time{}
-
 	for {
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return ctx.Err()
-		}
-		_, message, readErr := conn.ReadMessage()
-		if readErr != nil {
-			if ne, ok := readErr.(net.Error); ok && ne.Timeout() {
-				if authenticated && (lastReport.IsZero() || time.Since(lastReport) >= xboardWSReportEvery) {
-					if err := c.sendDeviceReport(ctx, conn); err != nil {
-						return err
-					}
-					lastReport = time.Now()
+		case <-reportTicker.C:
+			if authenticated {
+				if err := c.sendDeviceReport(ctx, conn); err != nil {
+					return err
 				}
-				_ = conn.SetReadDeadline(time.Now().Add(xboardWSReadTimeout))
-				continue
 			}
-			return readErr
-		}
-		_ = conn.SetReadDeadline(time.Now().Add(xboardWSReadTimeout))
-
-		var envelope wsEnvelope
-		if err := json.Unmarshal(message, &envelope); err != nil {
-			return fmt.Errorf("decode Xboard WebSocket message: %w", err)
-		}
-		switch envelope.Event {
-		case "auth.success":
-			var data struct {
-				NodeID int64 `json:"node_id"`
+		case result := <-readResults:
+			if result.err != nil {
+				return result.err
 			}
-			if err := json.Unmarshal(envelope.Data, &data); err != nil {
-				return fmt.Errorf("decode auth.success: %w", err)
+			_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+			var envelope wsEnvelope
+			if err := json.Unmarshal(result.message, &envelope); err != nil {
+				return fmt.Errorf("decode Xboard WebSocket message: %w", err)
 			}
-			if data.NodeID != c.NodeID {
-				return fmt.Errorf("Xboard authenticated unexpected node ID %d (configured %d)", data.NodeID, c.NodeID)
-			}
-			authenticated = true
-			if err := conn.WriteJSON(map[string]any{"event": "request.devices", "data": map[string]any{}}); err != nil {
-				return fmt.Errorf("request global device snapshot: %w", err)
-			}
-			if err := c.sendDeviceReport(ctx, conn); err != nil {
-				return err
-			}
-			lastReport = time.Now()
-		case "error":
-			var data struct {
-				Message string `json:"message"`
-			}
-			_ = json.Unmarshal(envelope.Data, &data)
-			return fmt.Errorf("Xboard WebSocket authentication/server error: %s", data.Message)
-		case "ping":
-			if !authenticated {
-				return errors.New("Xboard sent ping before authentication")
-			}
-			if err := conn.WriteJSON(map[string]any{"event": "pong", "data": map[string]any{}}); err != nil {
-				return fmt.Errorf("send WebSocket pong: %w", err)
-			}
-		case "sync.devices":
-			if !authenticated {
-				return errors.New("received sync.devices before auth.success")
-			}
-			var data struct {
-				Users map[string][]string `json:"users"`
-			}
-			if err := json.Unmarshal(envelope.Data, &data); err != nil {
-				return fmt.Errorf("decode sync.devices: %w", err)
-			}
-			if data.Users == nil {
-				return errors.New("sync.devices missing data.users; refusing to replace snapshot")
-			}
-			if c.OnDevices != nil {
-				c.OnDevices(normalizeDeviceSnapshot(data.Users))
+			switch envelope.Event {
+			case "auth.success":
+				var data struct {
+					NodeID int64 `json:"node_id"`
+				}
+				if err := json.Unmarshal(envelope.Data, &data); err != nil {
+					return fmt.Errorf("decode auth.success: %w", err)
+				}
+				if data.NodeID != c.NodeID {
+					return fmt.Errorf("Xboard authenticated unexpected node ID %d (configured %d)", data.NodeID, c.NodeID)
+				}
+				authenticated = true
+				if err := conn.WriteJSON(map[string]any{"event": "request.devices", "data": map[string]any{}}); err != nil {
+					return fmt.Errorf("request global device snapshot: %w", err)
+				}
+				if err := c.sendDeviceReport(ctx, conn); err != nil {
+					return err
+				}
+			case "error":
+				var data struct {
+					Message string `json:"message"`
+				}
+				_ = json.Unmarshal(envelope.Data, &data)
+				return fmt.Errorf("Xboard WebSocket authentication/server error: %s", data.Message)
+			case "ping":
+				if !authenticated {
+					return errors.New("Xboard sent ping before authentication")
+				}
+				if err := conn.WriteJSON(map[string]any{"event": "pong", "data": map[string]any{}}); err != nil {
+					return fmt.Errorf("send WebSocket pong: %w", err)
+				}
+			case "sync.devices":
+				if !authenticated {
+					return errors.New("received sync.devices before auth.success")
+				}
+				var data struct {
+					Users map[string][]string `json:"users"`
+				}
+				if err := json.Unmarshal(envelope.Data, &data); err != nil {
+					return fmt.Errorf("decode sync.devices: %w", err)
+				}
+				if data.Users == nil {
+					return errors.New("sync.devices missing data.users; refusing to replace snapshot")
+				}
+				if c.OnDevices != nil {
+					c.OnDevices(normalizeDeviceSnapshot(data.Users))
+				}
 			}
 		}
 	}
