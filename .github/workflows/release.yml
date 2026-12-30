@@ -122,10 +122,82 @@ jobs:
           }
           Write-Host "install-windows.ps1 syntax OK"
 
+
+  docker-compose-smoke:
+    name: Docker Compose build and runtime smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout adapter
+        uses: actions/checkout@v4
+
+      - name: Verify Docker Compose configuration and Core pin
+        run: |
+          set -euo pipefail
+          mkdir -p state certs sing-box
+          sudo chown -R 10001:10001 state certs sing-box
+          chmod 700 state certs sing-box
+          cat > .env <<'ENV'
+          XBOARD_BASE_URL=http://127.0.0.1:9
+          XBOARD_SERVER_TOKEN=ci-secret-token
+          XBOARD_NODE_ID=1
+          XBOARD_NODE_TYPE=vless
+          SINGBOX_BIN=/usr/local/bin/sing-box
+          SINGBOX_CONFIG_PATH=/etc/sing-box/config.json
+          SINGBOX_STATS_ADDR=127.0.0.1:10085
+          STATE_PATH=/var/lib/xboard-adapter/state.json
+          POLL_SECONDS=10
+          WEB_ADDR=127.0.0.1:19090
+          TLS_CERT_FILE=/etc/xboard/certs/fullchain.pem
+          TLS_KEY_FILE=/etc/xboard/certs/privkey.pem
+          ENV
+          chmod 600 .env
+          docker compose config --quiet
+          grep -q 'SINGBOX_COMMIT: 40183dd001a07a1556ecd4994e1c2c5b87f917de' docker-compose.yml
+          grep -q 'ARG SINGBOX_COMMIT=40183dd001a07a1556ecd4994e1c2c5b87f917de' Dockerfile
+
+      - name: Build Docker Compose image
+        run: docker compose build --pull --progress plain
+
+      - name: Start container and verify Web UI
+        run: |
+          set -euo pipefail
+          docker compose up -d
+          cleanup() { docker compose logs --no-color || true; docker compose down -v || true; }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:19090/api/status -o /tmp/adapter-status.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
+          python3 - <<'PY'
+          import json
+          with open("/tmp/adapter-status.json", encoding="utf-8") as f:
+              status = json.load(f)
+          assert status["node_id"] == "1", status
+          assert status["node_type"] == "vless", status
+          assert status["web_addr"] == "127.0.0.1:19090", status
+          assert status["stats_addr"] == "127.0.0.1:10085", status
+          PY
+          docker compose exec -T xboard-singbox-adapter sh -ec '
+            test -w /var/lib/xboard-adapter
+            test -w /etc/sing-box
+            test -r /etc/xboard/certs
+            touch /var/lib/xboard-adapter/.ci-write-test
+            touch /etc/sing-box/.ci-write-test
+            rm /var/lib/xboard-adapter/.ci-write-test /etc/sing-box/.ci-write-test
+            test ! -w /etc/xboard/certs
+          '
+          ! docker compose logs --no-color | grep -F 'ci-secret-token'
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, validate-windows-installer]
+    needs: [build, validate-windows-installer, docker-compose-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
