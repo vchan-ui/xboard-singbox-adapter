@@ -94,4 +94,6 @@ Admission should allow an IP already present in the global set. For a new IP, it
 
 ## Current implementation status
 
-The existing adapter reports local online IPs through the UniProxy `alive` HTTP endpoint. It does not yet implement this WebSocket client, consume `sync.devices`, or enforce the global device limit in the sing-box Core. Those are separate implementation and test milestones.
+The Adapter now implements the node WebSocket client, authentication, ping/pong, snapshot requests, full snapshot replacement, periodic local `report.devices`, and reconnect. It forwards the snapshot plus each user’s device limit to a custom sing-box Stats gRPC method. The Core applies per-node admission checks to authenticated TCP and UDP routes and reserves new IPs locally until the connection closes.
+
+The Core fails open when the snapshot is older than 90 seconds. Local reservations prevent same-node races, but the panel does not expose an atomic cross-node reservation API; simultaneous first connections from different nodes can still exceed the limit briefly. A live Xboard + multi-node integration test is still required before treating this as production-verified.
