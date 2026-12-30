@@ -69,3 +69,19 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 - Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
 - SOCKS5 节点当前不支持 inbound TLS；Shadowsocks plugin、部分 VMess 传输、设备数量限制和用户级限速仍不在完整支持范围。在线 IP `/alive` 已接入开发分支，尚待真实面板验收。
 - 真实协议握手和 Cedar/Xboard 流量入账必须在目标系统分别验收。
+
+
+## 6. 跨节点设备限制（需 Xboard WebSocket）
+
+1. 在测试面板确认 NodeWorker WebSocket 实际监听地址和端口。
+2. 在 Adapter 的 `.env` 配置 `XBOARD_WS_URL` 和独立的 `XBOARD_WS_TOKEN`，重启服务。
+3. 检查日志出现 WebSocket authenticated，且没有 token / node ID 错误。
+4. 同一用户先从节点 A 建立连接，确认 Xboard 的设备列表出现来源 IP。
+5. 保持节点 A 连接，再从节点 B 使用同一来源 IP 连接，应允许（按 IP 去重）。
+6. 在节点 B 使用另一个新来源 IP 连接；达到 `device_limit` 后应拒绝新 IP。
+7. 断开一个来源 IP 的所有会话，等待面板设备状态更新，再确认新的 IP 可接入。
+8. 停止或阻断 Adapter 的 WebSocket 端口：Adapter 应回退到 HTTP `/alive` 维护本节点设备状态；Core 快照超过 90 秒后 fail-open，避免旧快照造成误拒绝。
+9. 恢复 WebSocket：确认自动重连、重新认证、重新上报本节点设备，并收到新的 `sync.devices` 快照。
+10. 检查 IPv4、IPv6、带端口 IP 的规范化，以及同 IP 多连接去重。
+
+**一致性说明：** 本实现使用 Xboard 的全局设备快照和节点内 reservation。不同节点同时接入同一用户的新 IP 时仍可能出现短暂竞态；若业务要求跨节点严格硬限制，必须在 Xboard 增加 Redis 原子 check-and-reserve 接口，并让节点在转发前调用该接口。当前版本不得标注为跨节点强一致限额。
