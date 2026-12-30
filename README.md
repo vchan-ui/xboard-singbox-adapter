@@ -25,7 +25,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 - Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
 - 在线 IP 上报已接入开发分支：Adapter 通过定制 sing-box V2Ray Stats gRPC 查询当前认证用户 IP，并向 UniProxy `/alive` 上报；设备数量限制仍未实现。
-- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；尚未实现节点在线 IP / 设备数同步（`/alive`、`/alivelist`）。
+- 已实现 Cedar/Xboard UniProxy `/status`` 节点资源上报（CPU、内存、Swap、磁盘）；开发分支已增加 `/alive` 在线 IP 上报，但仍需真实面板联调；设备数量限制尚未实现。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
 
@@ -218,7 +218,7 @@ WEB_USERNAME=admin
 WEB_PASSWORD=请替换为足够长的随机密码
 ```
 
-同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP、在线用户数、设备限制及用户级限速仍未实现。
+同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP 同步已在开发分支接入但尚未完成真实面板验收，设备限制及用户级限速仍未实现。
 
 ## 8. 更新、重启与卸载
 
