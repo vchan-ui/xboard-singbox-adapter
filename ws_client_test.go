@@ -82,6 +82,7 @@ func TestXboardWebSocketSessionAuthSyncReportAndPong(t *testing.T) {
 	defer server.Close()
 
 	snapshotReceived := make(chan map[string][]string, 1)
+	stateChanges := make(chan bool, 2)
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
 	client := &XboardWSClient{
 		URL: wsURL, Token: "ws-secret", NodeID: 9,
@@ -89,6 +90,7 @@ func TestXboardWebSocketSessionAuthSyncReportAndPong(t *testing.T) {
 			return map[string][]string{"9": {"192.0.2.9"}}, nil
 		},
 		OnDevices: func(snapshot map[string][]string) { snapshotReceived <- snapshot },
+		OnState: func(connected bool) { stateChanges <- connected },
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -114,6 +116,23 @@ func TestXboardWebSocketSessionAuthSyncReportAndPong(t *testing.T) {
 	case <-pongReceived:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for pong")
+	}
+	select {
+	case connected := <-stateChanges:
+		if !connected {
+			t.Fatal("expected authenticated WebSocket state")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for authenticated state callback")
+	}
+	cancel()
+	select {
+	case connected := <-stateChanges:
+		if connected {
+			t.Fatal("expected disconnected WebSocket state after cancellation")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for disconnected state callback")
 	}
 }
 
