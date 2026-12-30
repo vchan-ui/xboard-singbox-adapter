@@ -128,7 +128,7 @@ func loadSettings() (Settings, error) {
 	}
 	if s.WSURL != "" {
 		u, err := url.Parse(s.WSURL)
-		if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
+		if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" || u.Port() == "" {
 			return s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")
 		}
 	}
@@ -204,13 +204,6 @@ func main() {
 	if err := startWeb(a); err != nil {
 		log.Fatalf("start Web UI: %v", err)
 	}
-	if cfg.WSURL != "" {
-		wsClient := &XboardWSClient{URL: cfg.WSURL, Token: cfg.WSToken, NodeID: mustNodeID(cfg.NodeID), Report: a.collectOnlineDevicePayload, OnDevices: a.setDeviceSnapshot}
-		go wsClient.Run(context.Background())
-		log.Printf("Xboard WebSocket device synchronization enabled")
-	} else {
-		log.Printf("Xboard WebSocket device synchronization disabled: XBOARD_WS_URL/XBOARD_WS_TOKEN not configured")
-	}
 	if err := a.loop(); err != nil {
 		log.Fatal(err)
 	}
@@ -276,6 +269,13 @@ func (x *XClient) post(path string, data any) error {
 func (a *Adapter) loop() error {
 	if err := a.syncOnce(); err != nil {
 		log.Printf("initial sync failed (will retry): %v", err)
+	}
+	if a.cfg.WSURL != "" {
+		wsClient := &XboardWSClient{URL: a.cfg.WSURL, Token: a.cfg.WSToken, NodeID: mustNodeID(a.cfg.NodeID), Report: a.collectOnlineDevicePayload, OnDevices: a.setDeviceSnapshot}
+		go wsClient.Run(context.Background())
+		log.Printf("Xboard WebSocket device synchronization enabled")
+	} else {
+		log.Printf("Xboard WebSocket device synchronization disabled: XBOARD_WS_URL/XBOARD_WS_TOKEN not configured")
 	}
 	t := time.NewTicker(time.Duration(a.cfg.PollSeconds) * time.Second)
 	defer t.Stop()
