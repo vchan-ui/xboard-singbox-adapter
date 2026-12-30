@@ -136,7 +136,7 @@ jobs:
           set -euo pipefail
           mkdir -p state certs sing-box
           sudo chown -R 10001:10001 state certs sing-box
-          chmod 700 state certs sing-box
+          sudo chmod 700 state certs sing-box
           cat > .env <<'ENV'
           XBOARD_BASE_URL=http://127.0.0.1:9
           XBOARD_SERVER_TOKEN=ci-secret-token
