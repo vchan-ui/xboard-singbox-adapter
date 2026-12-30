@@ -322,18 +322,12 @@ func (a *Adapter) syncOnce() (retErr error) {
 		}
 	}
 	// User metadata such as device_limit can change without changing the
-	// generated sing-box inbound config, so refresh the Adapter's user view
-	// and Core device policy on every successful Xboard poll.
+	// generated sing-box inbound config. Refresh the user view on every poll;
+	// the next fresh sync.devices event will push the updated policy to Core.
 	a.mu.Lock()
 	a.config = c
 	a.users = append([]User(nil), u.Users...)
-	snapshotReady := a.deviceSnapshotReady
 	a.mu.Unlock()
-	if snapshotReady {
-		if err := a.pushDeviceSnapshotToCore(); err != nil {
-			log.Printf("push Xboard device limits to sing-box: %v", err)
-		}
-	}
 
 	if a.lastPush.IsZero() || time.Since(a.lastPush) >= time.Duration(max(c.BaseConfig.PushInterval, 10))*time.Second {
 		if err := a.collectAndPush(); err != nil {
