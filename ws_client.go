@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
+	"net/url"\n\t"net/http"\n\t"log"\n\t"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -81,7 +81,7 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: httpProxyFromEnvironment()}
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
 	conn, response, err := dialer.DialContext(ctx, endpoint, nil)
 	if err != nil {
 		if response != nil {
