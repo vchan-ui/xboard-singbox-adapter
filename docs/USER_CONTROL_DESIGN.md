@@ -44,6 +44,6 @@
 - 用户字段已从面板拉取。
 - 在线 IP 的 Core 查询 RPC 与 Adapter `/alive` 上报已在开发分支实现。
 - `/alivelist` 尚未接入 Adapter。
-- 设备准入已在 Core TCP / UDP 路由路径接入，使用 WebSocket 全局 IP 快照及节点内 reservation；仍需真实多节点验收。
+- 设备准入已在 Core TCP / UDP 路由路径接入，使用 WebSocket 全局 IP 快照及节点内 reservation。已增加 `InvalidateDeviceState` RPC：已认证 WebSocket 会话断开时立即将 Core 快照标记为过期并 fail-open；重连后收到新 `sync.devices` 快照才恢复限制判定。若失效 RPC 暂时不可达，90 秒快照超时仍提供兜底。仍需真实多节点验收。
 - 用户级双向限速已接入 TCP、UDP 和 TUN Flow 数据路径；尚未完成真实节点实测速率与压力验收。
 - 尚未完成真实面板互通验收；不同节点同时接入同一用户的新 IP 仍可能发生最终一致性竞态，强一致准入仍需 Xboard Redis 原子 check-and-reserve API。
