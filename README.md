@@ -3,7 +3,7 @@
 Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
 > **当前版本：v0.5.0（含 Web UI、节点资源状态上报及 Windows / Linux 原生安装包；实验 / 联调版本）**  
-> 本版本新增了系统资源采集和 UniProxy `/status` 上报代码，但尚未在真实 Cedar/Xboard 测试节点验证面板端实际接收；所有协议的真实节点握手、用户流量归属、限速 / 设备限制及长期重启恢复仍需联调。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
+> 当前开发分支已接入用户级双向限速和设备准入代码，并通过自动化构建/单元测试后方可视为代码验证；真实 Cedar/Xboard 节点互通、多节点设备限制、限速实测速率及长期运行恢复仍需测试环境验收。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
 - v0.4.0 保留 CLI 启动方式，提供嵌入式 Web 管理界面与跨平台系统资源监控。
 - 支持节点类型：VLESS、Trojan、Hysteria2、SOCKS5、Shadowsocks、VMess、TUIC、AnyTLS。
@@ -24,9 +24,9 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 **当前尚未实现或尚未验证：**
 
-- Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
+- Xboard 用户级双向限速已接入 sing-box Core：按用户 UUID 共享上传 / 下载令牌桶，覆盖 TCP、UDP 与 TUN Flow；`speed_limit` 单位为 Mbps，0 表示不限速。策略由独立 gRPC `SyncUserSpeedLimits` 同步，不依赖 WebSocket 设备快照。
 - 本节点在线 IP 已通过 UniProxy `/alive` 上报；开发分支新增 Xboard WebSocket 跨节点设备快照同步客户端。sing-box Core 已接入快照准入检查：对 TCP / UDP 路由按用户 UUID 与来源 IP 去重，使用本机 reservation 防止同节点并发连接绕过限制；快照超过 90 秒会 fail-open。由于 Xboard 当前接口不是原子预留，多节点同时出现新 IP 时仍可能短暂超限，不能宣称强一致。
-- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；`/alive` 与 WebSocket 设备同步仍需真实面板联调；设备数量限制尚未实现。
+- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；设备数量限制与用户级双向限速已接入开发分支，但仍需真实面板 / 多节点 / 实测速率验收。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
 
@@ -231,7 +231,7 @@ WEB_USERNAME=admin
 WEB_PASSWORD=请替换为足够长的随机密码
 ```
 
-同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP 同步已在开发分支接入但尚未完成真实面板验收，设备限制及用户级限速仍未实现。
+同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP 同步、设备准入和用户级双向限速已在开发分支接入，但尚未完成真实面板及多节点验收。
 
 ## 8. 更新、重启与卸载
 
