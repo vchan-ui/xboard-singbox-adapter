@@ -319,6 +319,9 @@ func (a *Adapter) syncOnce() (retErr error) {
 		a.config = c
 		a.users = u.Users
 		a.mu.Unlock()
+		if err := a.pushDeviceSnapshotToCore(); err != nil {
+			log.Printf("push Xboard device limits to sing-box: %v", err)
+		}
 		log.Printf("sing-box config updated; users=%d", len(u.Users))
 	} else if !a.isSingBoxRunning() && !a.isManualStopped() {
 		if err := a.startSingBox(); err != nil {
@@ -807,10 +810,55 @@ func (a *Adapter) collectAndPushAlive() error {
 
 func (a *Adapter) setDeviceSnapshot(snapshot map[string][]string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.deviceSnapshot = snapshot
 	a.deviceSnapshotAt = time.Now()
 	a.deviceSnapshotReady = true
+	a.mu.Unlock()
+	if err := a.pushDeviceSnapshotToCore(); err != nil {
+		log.Printf("sync Xboard global device snapshot to sing-box: %v", err)
+	}
+}
+
+func (a *Adapter) pushDeviceSnapshotToCore() error {
+	a.mu.Lock()
+	if !a.deviceSnapshotReady {
+		a.mu.Unlock()
+		return nil
+	}
+	users := append([]User(nil), a.users...)
+	snapshot := make(map[string][]string, len(a.deviceSnapshot))
+	for userID, ips := range a.deviceSnapshot {
+		snapshot[userID] = append([]string(nil), ips...)
+	}
+	a.mu.Unlock()
+
+	request := new(v2rayapi.QueryStatsResponse)
+	for _, user := range users {
+		if user.UUID == "" || user.ID <= 0 {
+			continue
+		}
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "limit>>>" + user.UUID, Value: int64(user.DeviceLimit)})
+		ips := snapshot[strconv.FormatInt(user.ID, 10)]
+		if len(ips) == 0 {
+			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>", Value: 1})
+			continue
+		}
+		for _, ip := range ips {
+			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>" + ip, Value: 1})
+		}
+	}
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/SyncDeviceState", request, response); err != nil {
+		return fmt.Errorf("sync device state with sing-box Core: %w", err)
+	}
+	return nil
 }
 
 func (a *Adapter) loadState() error {
