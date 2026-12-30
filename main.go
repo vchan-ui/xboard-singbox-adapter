@@ -129,7 +129,7 @@ func loadSettings() (Settings, error) {
 			return s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")
 		}
 	}
-	if !supportedNodeType(s.NodeType) {
+	if (s.WSURL == "") != (s.WSToken == "") {\n\t\treturn s, errors.New("XBOARD_WS_URL and XBOARD_WS_TOKEN must be configured together")\n\t}\n\tif s.WSURL != "" {\n\t\tu, err := url.Parse(s.WSURL)\n\t\tif err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {\n\t\t\treturn s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")\n\t\t}\n\t}\n\tif !supportedNodeType(s.NodeType) {
 		return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
 	}
 	return s, nil
@@ -759,31 +759,38 @@ func buildAlivePayload(users []User, stats []*v2rayapi.Stat) map[string][]string
 
 func (a *Adapter) collectOnlineDevicePayload(ctx context.Context) (map[string][]string, error) {
 	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		return err
-	}
+	if err != nil { return nil, err }
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	queryCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	request := new(v2rayapi.QueryStatsRequest)
 	response := new(v2rayapi.QueryStatsResponse)
-	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/QueryOnlineIPs", request, response); err != nil {
+	if err := conn.Invoke(queryCtx, "/v2ray.core.app.stats.command.StatsService/QueryOnlineIPs", request, response); err != nil {
 		return nil, fmt.Errorf("query sing-box online IPs: %w", err)
 	}
 	a.mu.Lock()
 	users := append([]User(nil), a.users...)
 	a.mu.Unlock()
-	if len(users) == 0 {
-		return nil
-	}
-	payload := buildAlivePayload(users, response.Stat)
-	if len(payload) == 0 {
-		return nil
-	}
+	if len(users) == 0 { return map[string][]string{}, nil }
+	return buildAlivePayload(users, response.Stat), nil
+}
+
+func (a *Adapter) collectAndPushAlive() error {
+	payload, err := a.collectOnlineDevicePayload(context.Background())
+	if err != nil { return err }
+	if len(payload) == 0 { return nil }
 	if err := a.api.post("alive", payload); err != nil {
 		return fmt.Errorf("report online IPs to Xboard: %w", err)
 	}
 	return nil
+}
+
+func (a *Adapter) setDeviceSnapshot(snapshot map[string][]string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.deviceSnapshot = snapshot
+	a.deviceSnapshotAt = time.Now()
+	a.deviceSnapshotReady = true
 }
 
 func (a *Adapter) loadState() error {
