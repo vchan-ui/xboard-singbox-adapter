@@ -178,16 +178,17 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 					return errors.New("received sync.devices before auth.success")
 				}
 				var data struct {
-					Users map[string][]string `json:"users"`
+					Users json.RawMessage `json:"users"`
 				}
 				if err := json.Unmarshal(envelope.Data, &data); err != nil {
 					return fmt.Errorf("decode sync.devices: %w", err)
 				}
-				if data.Users == nil {
-					return errors.New("sync.devices missing data.users; refusing to replace snapshot")
+				users, err := decodeDeviceSnapshot(data.Users)
+				if err != nil {
+					return fmt.Errorf("decode sync.devices users: %w", err)
 				}
 				if c.OnDevices != nil {
-					c.OnDevices(normalizeDeviceSnapshot(data.Users))
+					c.OnDevices(normalizeDeviceSnapshot(users))
 				}
 			}
 		}
@@ -221,6 +222,24 @@ func (c *XboardWSClient) sendDeviceReport(ctx context.Context, conn *websocket.C
 		return fmt.Errorf("report local devices to Xboard: %w", err)
 	}
 	return nil
+}
+
+func decodeDeviceSnapshot(raw json.RawMessage) (map[string][]string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, errors.New("missing users snapshot")
+	}
+	if trimmed == "[]" || trimmed == "{}" {
+		return map[string][]string{}, nil
+	}
+	var users map[string][]string
+	if err := json.Unmarshal(raw, &users); err != nil {
+		return nil, err
+	}
+	if users == nil {
+		return nil, errors.New("users snapshot must be an object or an empty array")
+	}
+	return users, nil
 }
 
 func normalizeDeviceSnapshot(input map[string][]string) map[string][]string {
