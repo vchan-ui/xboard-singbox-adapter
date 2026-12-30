@@ -116,3 +116,19 @@ func TestXboardWebSocketSessionAuthSyncReportAndPong(t *testing.T) {
 		t.Fatal("timed out waiting for pong")
 	}
 }
+
+func TestDecodeDeviceSnapshotAcceptsEmptyPHPArray(t *testing.T) {
+	got, err := decodeDeviceSnapshot([]byte("[]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Fatalf("empty PHP array should become an empty snapshot map, got %#v", got)
+	}
+}
+
+func TestDecodeDeviceSnapshotRejectsMissingSnapshot(t *testing.T) {
+	if _, err := decodeDeviceSnapshot(nil); err == nil {
+		t.Fatal("missing snapshot should not clear the existing state")
+	}
+}
