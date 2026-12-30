@@ -132,11 +132,16 @@ func loadSettings() (Settings, error) {
 			return s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")
 		}
 	}
-	if (s.WSURL == "") != (s.WSToken == "") {\n\t\treturn s, errors.New("XBOARD_WS_URL and XBOARD_WS_TOKEN must be configured together")\n\t}\n\tif s.WSURL != "" {\n\t\tu, err := url.Parse(s.WSURL)\n\t\tif err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {\n\t\t\treturn s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")\n\t\t}\n\t}\n\tif !supportedNodeType(s.NodeType) {
+	nodeID, err := strconv.ParseInt(s.NodeID, 10, 64)
+	if err != nil || nodeID <= 0 {
+		return s, errors.New("XBOARD_NODE_ID must be a positive numeric node ID")
+	}
+	if !supportedNodeType(s.NodeType) {
 		return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
 	}
 	return s, nil
 }
+
 func mustNodeID(raw string) int64 {
 	n, _ := strconv.ParseInt(raw, 10, 64)
 	return n
