@@ -108,6 +108,7 @@ type Adapter struct {
 	deviceSnapshot map[string][]string
 	deviceSnapshotAt time.Time
 	deviceSnapshotReady bool
+	websocketConnected bool
 }
 
 func env(k, def string) string {
@@ -277,7 +278,7 @@ func (a *Adapter) loop() error {
 		log.Printf("initial sync failed (will retry): %v", err)
 	}
 	if a.cfg.WSURL != "" {
-		wsClient := &XboardWSClient{URL: a.cfg.WSURL, Token: a.cfg.WSToken, NodeID: mustNodeID(a.cfg.NodeID), Report: a.collectOnlineDevicePayload, OnDevices: a.setDeviceSnapshot}
+		wsClient := &XboardWSClient{URL: a.cfg.WSURL, Token: a.cfg.WSToken, NodeID: mustNodeID(a.cfg.NodeID), Report: a.collectOnlineDevicePayload, OnDevices: a.setDeviceSnapshot, OnState: a.setWebSocketConnected}
 		go wsClient.Run(context.Background())
 		log.Printf("Xboard WebSocket device synchronization enabled")
 	} else {
@@ -339,7 +340,11 @@ func (a *Adapter) syncOnce() (retErr error) {
 		if err := a.collectAndPush(); err != nil {
 			return err
 		}
-		if a.cfg.WSURL == "" {
+		// Keep the HTTP /alive path as a fallback while the WebSocket is
+		// disconnected. Xboard clears a node's device records on WS close;
+		// without this fallback other nodes would temporarily see an incomplete
+		// global device snapshot and could admit excess devices.
+		if !a.isWebSocketConnected() {
 			if err := a.collectAndPushAlive(); err != nil {
 				return err
 			}
@@ -815,6 +820,23 @@ func (a *Adapter) collectAndPushAlive() error {
 		return fmt.Errorf("report online IPs to Xboard: %w", err)
 	}
 	return nil
+}
+
+func (a *Adapter) setWebSocketConnected(connected bool) {
+	a.mu.Lock()
+	a.websocketConnected = connected
+	a.mu.Unlock()
+	if connected {
+		log.Printf("Xboard WebSocket authenticated")
+	} else {
+		log.Printf("Xboard WebSocket disconnected; HTTP alive fallback will maintain node device state")
+	}
+}
+
+func (a *Adapter) isWebSocketConnected() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.websocketConnected
 }
 
 func (a *Adapter) setDeviceSnapshot(snapshot map[string][]string) {
