@@ -68,7 +68,7 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 
 实现状态、数据同步链路和一致性边界见 [`USER_CONTROL_DESIGN.md`](USER_CONTROL_DESIGN.md)。当前开发分支已将用户级双向限速和基于 WebSocket 全局 IP 快照的设备准入接入 Core；这不等于已经完成真实面板或多 VPS 生产验收。`alivelist` 只返回设备数量，不返回 IP 集合；Core 的设备识别依赖 NodeWorker WebSocket 的 `sync.devices` 全局 IP 快照，而不是单凭 `alivelist` 数量作拒绝判断。
 
-## 8. 已知限制
+## 11. 已知限制
 
 - Windows / Linux 安装脚本只负责部署与启动，不会自动创建面板节点、配置 DNS / 云防火墙或签发 TLS 证书。
 - Web UI 默认仅监听 loopback。远程访问应使用 SSH 隧道；不要直接暴露 9090。
