@@ -439,7 +439,11 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 			// Keep it aligned with the first Cedar user; per-user accounting uses users[].name.
 			in["password"] = users[0].UUID
 		} else {
-			return nil, errors.New("Cedar returned no users for Shadowsocks; cannot supply required password")
+			// sing-box requires a top-level Shadowsocks password even when no
+			// Xboard users remain. Derive an unpublished sentinel from the node
+			// secret so the empty-user state cannot retain the previous credential.
+			sentinel := sha256.Sum256([]byte(a.cfg.Token + ":" + a.cfg.NodeID + ":no-active-users"))
+			in["password"] = base64.StdEncoding.EncodeToString(sentinel[:])
 		}
 	}
 	if a.cfg.NodeType == "tuic" {
