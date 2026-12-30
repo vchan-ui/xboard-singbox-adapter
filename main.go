@@ -104,6 +104,9 @@ type Adapter struct {
 	lastStatus time.Time
 	systemMetrics SystemMetrics
 	statusError string
+	deviceSnapshot map[string][]string
+	deviceSnapshotAt time.Time
+	deviceSnapshotReady bool
 }
 
 func env(k, def string) string {
@@ -134,7 +137,12 @@ func loadSettings() (Settings, error) {
 	}
 	return s, nil
 }
-func mustNodeID(raw string) int64 {\n\tn, _ := strconv.ParseInt(raw, 10, 64)\n\treturn n\n}\n\nfunc supportedNodeType(t string) bool {
+func mustNodeID(raw string) int64 {
+	n, _ := strconv.ParseInt(raw, 10, 64)
+	return n
+}
+
+func supportedNodeType(t string) bool {
 	switch t {
 	case "vless", "trojan", "hysteria", "socks", "shadowsocks", "vmess", "tuic", "anytls":
 		return true
@@ -190,6 +198,13 @@ func main() {
 	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
 	if err := startWeb(a); err != nil {
 		log.Fatalf("start Web UI: %v", err)
+	}
+	if cfg.WSURL != "" {
+		wsClient := &XboardWSClient{URL: cfg.WSURL, Token: cfg.WSToken, NodeID: mustNodeID(cfg.NodeID), Report: a.collectOnlineDevicePayload, OnDevices: a.setDeviceSnapshot}
+		go wsClient.Run(context.Background())
+		log.Printf("Xboard WebSocket device synchronization enabled")
+	} else {
+		log.Printf("Xboard WebSocket device synchronization disabled: XBOARD_WS_URL/XBOARD_WS_TOKEN not configured")
 	}
 	if err := a.loop(); err != nil {
 		log.Fatal(err)
