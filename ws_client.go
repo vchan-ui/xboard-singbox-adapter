@@ -1,0 +1,222 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+const (
+	xboardWSReadTimeout = 35 * time.Second
+	xboardWSReportEvery = 60 * time.Second
+)
+
+type wsEnvelope struct {
+	Event string          `json:"event"`
+	Data  json.RawMessage `json:"data"`
+}
+
+type XboardWSClient struct {
+	URL       string
+	Token     string
+	NodeID    int64
+	Report    func(context.Context) (map[string][]string, error)
+	OnDevices func(map[string][]string)
+}
+
+func (c *XboardWSClient) Run(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		err := c.runSession(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			log.Printf("Xboard WebSocket disconnected: %v", err)
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
+}
+
+func (c *XboardWSClient) endpoint() (string, error) {
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "ws" && u.Scheme != "wss" {
+		return "", fmt.Errorf("XBOARD_WS_URL must use ws:// or wss://")
+	}
+	if u.Host == "" {
+		return "", errors.New("XBOARD_WS_URL must include a host and port")
+	}
+	q := u.Query()
+	q.Set("token", c.Token)
+	q.Set("node_id", strconv.FormatInt(c.NodeID, 10))
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func (c *XboardWSClient) runSession(ctx context.Context) error {
+	endpoint, err := c.endpoint()
+	if err != nil {
+		return err
+	}
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: httpProxyFromEnvironment()}
+	conn, response, err := dialer.DialContext(ctx, endpoint, nil)
+	if err != nil {
+		if response != nil {
+			return fmt.Errorf("websocket handshake HTTP %d: %w", response.StatusCode, err)
+		}
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(xboardWSReadTimeout))
+	authenticated := false
+	lastReport := time.Time{}
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		_, message, readErr := conn.ReadMessage()
+		if readErr != nil {
+			if ne, ok := readErr.(net.Error); ok && ne.Timeout() {
+				if authenticated && (lastReport.IsZero() || time.Since(lastReport) >= xboardWSReportEvery) {
+					if err := c.sendDeviceReport(ctx, conn); err != nil {
+						return err
+					}
+					lastReport = time.Now()
+				}
+				_ = conn.SetReadDeadline(time.Now().Add(xboardWSReadTimeout))
+				continue
+			}
+			return readErr
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(xboardWSReadTimeout))
+
+		var envelope wsEnvelope
+		if err := json.Unmarshal(message, &envelope); err != nil {
+			return fmt.Errorf("decode Xboard WebSocket message: %w", err)
+		}
+		switch envelope.Event {
+		case "auth.success":
+			var data struct {
+				NodeID int64 `json:"node_id"`
+			}
+			if err := json.Unmarshal(envelope.Data, &data); err != nil {
+				return fmt.Errorf("decode auth.success: %w", err)
+			}
+			if data.NodeID != c.NodeID {
+				return fmt.Errorf("Xboard authenticated unexpected node ID %d (configured %d)", data.NodeID, c.NodeID)
+			}
+			authenticated = true
+			if err := conn.WriteJSON(map[string]any{"event": "request.devices", "data": map[string]any{}}); err != nil {
+				return fmt.Errorf("request global device snapshot: %w", err)
+			}
+			if err := c.sendDeviceReport(ctx, conn); err != nil {
+				return err
+			}
+			lastReport = time.Now()
+			backoff = time.Second
+		case "error":
+			var data struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(envelope.Data, &data)
+			return fmt.Errorf("Xboard WebSocket authentication/server error: %s", data.Message)
+		case "ping":
+			if !authenticated {
+				return errors.New("Xboard sent ping before authentication")
+			}
+			if err := conn.WriteJSON(map[string]any{"event": "pong", "data": map[string]any{}}); err != nil {
+				return fmt.Errorf("send WebSocket pong: %w", err)
+			}
+		case "sync.devices":
+			if !authenticated {
+				return errors.New("received sync.devices before auth.success")
+			}
+			var data struct {
+				Users map[string][]string `json:"users"`
+			}
+			if err := json.Unmarshal(envelope.Data, &data); err != nil {
+				return fmt.Errorf("decode sync.devices: %w", err)
+			}
+			if data.Users == nil {
+				return errors.New("sync.devices missing data.users; refusing to replace snapshot")
+			}
+			if c.OnDevices != nil {
+				c.OnDevices(normalizeDeviceSnapshot(data.Users))
+			}
+		}
+	}
+}
+
+func (c *XboardWSClient) sendDeviceReport(ctx context.Context, conn *websocket.Conn) error {
+	if c.Report == nil {
+		return nil
+	}
+	reportCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	devices, err := c.Report(reportCtx)
+	if err != nil {
+		return fmt.Errorf("collect local online devices for WebSocket report: %w", err)
+	}
+	if devices == nil {
+		devices = map[string][]string{}
+	}
+	if err := conn.WriteJSON(map[string]any{
+		"event": "report.devices",
+		"data":  devices,
+	}); err != nil {
+		return fmt.Errorf("report local devices to Xboard: %w", err)
+	}
+	return nil
+}
+
+func normalizeDeviceSnapshot(input map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(input))
+	for userID, ips := range input {
+		seen := make(map[string]struct{}, len(ips))
+		for _, raw := range ips {
+			ip := normalizeDeviceIP(raw)
+			if ip == "" {
+				continue
+			}
+			if _, ok := seen[ip]; ok {
+				continue
+			}
+			seen[ip] = struct{}{}
+			out[userID] = append(out[userID], ip)
+		}
+		sort.Strings(out[userID])
+	}
+	return out
+}
+
+func normalizeDeviceIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(raw, "[]")
+}
