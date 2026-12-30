@@ -70,7 +70,7 @@ docker compose restart
 docker compose down
 ```
 
-Compose 配置使用 host 网络模式；Web UI 默认绑定 `127.0.0.1:9090`。远程访问建议使用前文 SSH 隧道，不要直接将管理端口暴露到公网。TLS 证书放在 `/opt/xboard-singbox-adapter/certs/`，容器内只读挂载。
+Compose 配置使用 host 网络模式；Web UI 默认绑定 `127.0.0.1:9090`。远程访问建议使用前文 SSH 隧道，不要直接将管理端口暴露到公网。TLS 证书放在 `/opt/xboard-singbox-adapter/certs/`，容器内只读挂载。容器以非 root 的 UID/GID `10001:10001` 运行；安装脚本会为 `state/`、`certs/` 和 `sing-box/` 设置对应属主，保证统计数据和配置可写、证书目录可读。若手动部署，请执行 `sudo chown -R 10001:10001 state certs sing-box && sudo chmod 700 state certs sing-box`，再将证书复制到 `certs/`；证书私钥应保持仅属主可读（例如 `chmod 600 certs/privkey.pem`），并确保属主为 UID 10001。
 
 也可手动部署：下载仓库源码，复制 `.env.example` 为 `.env`，填写 `XBOARD_BASE_URL`、`XBOARD_SERVER_TOKEN`、`XBOARD_NODE_ID`、`XBOARD_NODE_TYPE`，再运行 `docker compose up -d --build`。保护好 `.env`，不要提交真实 Token。
 
