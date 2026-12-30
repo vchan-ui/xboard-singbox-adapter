@@ -62,7 +62,7 @@ The implementation should:
 - send `request.devices` after authentication;
 - atomically replace the cached global snapshot only after a valid `sync.devices` event;
 - request a fresh snapshot after reconnect;
-- send `report.devices` using the same user-ID keyed IP format;
+- send `report.devices` using the same user-ID keyed IP format, then request `sync.devices` periodically so other nodes see changes even when the panel only schedules a push to the reporting node;
 - expose snapshot age/readiness to the Core admission layer;
 - avoid blocking the WebSocket read loop on Core calls;
 - reconnect with bounded exponential backoff and context-aware shutdown.
