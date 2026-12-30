@@ -129,6 +129,9 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 				if err := c.sendDeviceReport(ctx, conn); err != nil {
 					return err
 				}
+				if err := c.requestDeviceSnapshot(conn); err != nil {
+					return err
+				}
 			}
 		case result := <-readResults:
 			if result.err != nil {
@@ -151,10 +154,10 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 					return fmt.Errorf("Xboard authenticated unexpected node ID %d (configured %d)", data.NodeID, c.NodeID)
 				}
 				authenticated = true
-				if err := conn.WriteJSON(map[string]any{"event": "request.devices", "data": map[string]any{}}); err != nil {
-					return fmt.Errorf("request global device snapshot: %w", err)
-				}
 				if err := c.sendDeviceReport(ctx, conn); err != nil {
+					return err
+				}
+				if err := c.requestDeviceSnapshot(conn); err != nil {
 					return err
 				}
 			case "error":
@@ -189,6 +192,13 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+func (c *XboardWSClient) requestDeviceSnapshot(conn *websocket.Conn) error {
+	if err := conn.WriteJSON(map[string]any{"event": "request.devices", "data": map[string]any{}}); err != nil {
+		return fmt.Errorf("request global device snapshot: %w", err)
+	}
+	return nil
 }
 
 func (c *XboardWSClient) sendDeviceReport(ctx context.Context, conn *websocket.Conn) error {
