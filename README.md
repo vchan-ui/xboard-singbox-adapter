@@ -72,7 +72,7 @@ Cedar / Xboard
 - `XBOARD_WS_URL`：Xboard `NodeWorker` 实际监听的 WebSocket 地址，必须带端口，例如 `wss://panel.example.com:PORT`；不要猜端口，应使用面板部署时配置的监听端口。
 - `XBOARD_WS_TOKEN`：面板后台 `server_token`，用于 `NodeWorker` WebSocket 节点认证。它与 UniProxy HTTP Token 分开配置；若两者确实相同，也请显式填写。
 
-Adapter 在初次拉取用户后启动 WebSocket，认证成功后请求全局设备快照，并持续上报本节点 IP，并在每次上报后请求最新全局快照，避免依赖面板只向当前上报节点推送更新。sing-box Core 接收快照与每个用户的 `device_limit`，在已认证连接进入 TCP / UDP 路由前检查新来源 IP。设备按 IP 去重，与 Xboard `DeviceStateService` 的计数方式一致。未配置 WebSocket 时设备限制不启用。
+Adapter 在初次拉取用户后启动 WebSocket，认证成功后请求全局设备快照，并持续上报本节点 IP，并在每次上报后请求最新全局快照，避免依赖面板只向当前上报节点推送更新。sing-box Core 接收快照与每个用户的 `device_limit`，在已认证连接进入 TCP / UDP 路由前检查新来源 IP。设备按 IP 去重，与 Xboard `DeviceStateService` 的计数方式一致。WebSocket 断开期间 Adapter 会回退到 HTTP `/alive` 维护本节点设备状态；Core 快照超过 90 秒后自动 fail-open。未配置 WebSocket 时设备限制不启用。
 
 **一致性边界：** Core 在每个节点内做并发 reservation，但 Xboard `sync.devices` 是最终一致快照，不是跨节点原子预留。因此两个不同节点同时接入同一用户的新 IP，仍存在短暂竞态。快照超过 90 秒时为避免错误拒绝，Core 会 fail-open。严格全局硬限制需要 Xboard 提供原子 check-and-reserve 接口。
 
