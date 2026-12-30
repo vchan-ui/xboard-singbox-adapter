@@ -24,7 +24,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 **当前尚未实现或尚未验证：**
 
-- Xboard 用户级双向限速已接入 sing-box Core：按用户 UUID 共享上传 / 下载令牌桶，覆盖 TCP、UDP 与 TUN Flow；`speed_limit` 单位为 Mbps，0 表示不限速。策略由独立 gRPC `SyncUserSpeedLimits` 同步，不依赖 WebSocket 设备快照。
+- Xboard 用户级双向限速已接入 sing-box Core：按用户 UUID 共享上传 / 下载令牌桶，覆盖 TCP、UDP 与 TUN Flow；`speed_limit` 单位为 Mbps，0 表示不限速。策略由独立 gRPC `SyncUserSpeedLimits` 同步，不依赖 WebSocket 设备快照；预算在每个 Core 节点本地共享，不是跨节点的全局总带宽预算。
 - 本节点在线 IP 已通过 UniProxy `/alive` 上报；开发分支新增 Xboard WebSocket 跨节点设备快照同步客户端。sing-box Core 已接入快照准入检查：对 TCP / UDP 路由按用户 UUID 与来源 IP 去重，使用本机 reservation 防止同节点并发连接绕过限制；快照超过 90 秒会 fail-open。由于 Xboard 当前接口不是原子预留，多节点同时出现新 IP 时仍可能短暂超限，不能宣称强一致。
 - 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；设备数量限制与用户级双向限速已接入开发分支，但仍需真实面板 / 多节点 / 实测速率验收。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
