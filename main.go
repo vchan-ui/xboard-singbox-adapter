@@ -332,8 +332,10 @@ func (a *Adapter) syncOnce() (retErr error) {
 		if err := a.collectAndPush(); err != nil {
 			return err
 		}
-		if err := a.collectAndPushAlive(); err != nil {
-			return err
+		if a.cfg.WSURL == "" {
+			if err := a.collectAndPushAlive(); err != nil {
+				return err
+			}
 		}
 		a.lastPush = time.Now()
 	}
