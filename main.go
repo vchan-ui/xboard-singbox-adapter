@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -119,6 +120,11 @@ func loadSettings() (Settings, error) {
 	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60, WSURL: strings.TrimSpace(os.Getenv("XBOARD_WS_URL")), WSToken: strings.TrimSpace(os.Getenv("XBOARD_WS_TOKEN"))}
 	if n, e := strconv.Atoi(env("POLL_SECONDS", "60")); e == nil && n >= 10 {
 		s.PollSeconds = n
+	}
+	statsHost, _, statsErr := net.SplitHostPort(s.StatsAddr)
+	statsIP := net.ParseIP(statsHost)
+	if statsErr != nil || statsIP == nil || !statsIP.IsLoopback() {
+		return s, errors.New("SINGBOX_STATS_ADDR must bind to a loopback address; the local Stats RPC is unauthenticated")
 	}
 	if s.BaseURL == "" || s.Token == "" || s.NodeID == "" {
 		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required")
