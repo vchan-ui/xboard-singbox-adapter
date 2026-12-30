@@ -77,6 +77,10 @@ func TestXboardWebSocketSessionAuthSyncReportAndPong(t *testing.T) {
 		var pong struct { Event string `json:"event"` }
 		if json.Unmarshal(raw, &pong) == nil && pong.Event == "pong" {
 			pongReceived <- struct{}{}
+			// Keep the authenticated session open until the client cancels it;
+			// this makes the connected/disconnected callback ordering deterministic.
+			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			_, _, _ = conn.ReadMessage()
 		}
 	}))
 	defer server.Close()
