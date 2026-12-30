@@ -25,3 +25,14 @@ func TestBuildUserSpeedLimitRequest(t *testing.T) {
 		}
 	}
 }
+
+
+func TestBuildUserSpeedLimitRequestEmptySnapshot(t *testing.T) {
+	got := buildUserSpeedLimitRequest(nil)
+	if got == nil {
+		t.Fatal("empty user snapshot must produce an explicit empty policy request")
+	}
+	if len(got.Stat) != 0 {
+		t.Fatalf("empty user snapshot produced %d stale speed policies", len(got.Stat))
+	}
+}
