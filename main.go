@@ -309,6 +309,9 @@ func (a *Adapter) syncOnce() (retErr error) {
 	if err := a.api.get("user", &u); err != nil {
 		return err
 	}
+	if err := validateUserLimits(u.Users); err != nil {
+		return err
+	}
 	if a.cfg.NodeType == "hysteria" && c.Version != 2 {
 		return fmt.Errorf("Xboard node is type=hysteria but version=%d; set Hysteria version to 2 for Hysteria2", c.Version)
 	}
@@ -871,6 +874,20 @@ func buildDeviceStateRequest(users []User, snapshot map[string][]string) *v2raya
 		}
 	}
 	return request
+}
+
+const maxXboardSpeedLimitMbps int64 = 1<<32 - 1
+
+func validateUserLimits(users []User) error {
+	for _, user := range users {
+		if user.SpeedLimit < 0 || user.SpeedLimit > maxXboardSpeedLimitMbps {
+			return fmt.Errorf("user %q has invalid speed_limit %d Mbps", user.UUID, user.SpeedLimit)
+		}
+		if user.DeviceLimit < 0 {
+			return fmt.Errorf("user %q has negative device_limit %d", user.UUID, user.DeviceLimit)
+		}
+	}
+	return nil
 }
 
 func buildUserSpeedLimitRequest(users []User) *v2rayapi.QueryStatsResponse {
