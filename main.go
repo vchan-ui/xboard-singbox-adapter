@@ -30,6 +30,7 @@ type Settings struct {
 	BaseURL, Token, NodeID, NodeType  string
 	SingBoxBin, ConfigPath, StatePath string
 	StatsAddr, CertFile, KeyFile      string
+	WSURL, WSToken                    string
 	PollSeconds                       int
 }
 
@@ -112,19 +113,28 @@ func env(k, def string) string {
 	return def
 }
 func loadSettings() (Settings, error) {
-	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60}
+	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60, WSURL: strings.TrimSpace(os.Getenv("XBOARD_WS_URL")), WSToken: strings.TrimSpace(os.Getenv("XBOARD_WS_TOKEN"))}
 	if n, e := strconv.Atoi(env("POLL_SECONDS", "60")); e == nil && n >= 10 {
 		s.PollSeconds = n
 	}
 	if s.BaseURL == "" || s.Token == "" || s.NodeID == "" {
 		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required")
 	}
+	if (s.WSURL == "") != (s.WSToken == "") {
+		return s, errors.New("XBOARD_WS_URL and XBOARD_WS_TOKEN must be configured together")
+	}
+	if s.WSURL != "" {
+		u, err := url.Parse(s.WSURL)
+		if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
+			return s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")
+		}
+	}
 	if !supportedNodeType(s.NodeType) {
 		return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
 	}
 	return s, nil
 }
-func supportedNodeType(t string) bool {
+func mustNodeID(raw string) int64 {\n\tn, _ := strconv.ParseInt(raw, 10, 64)\n\treturn n\n}\n\nfunc supportedNodeType(t string) bool {
 	switch t {
 	case "vless", "trojan", "hysteria", "socks", "shadowsocks", "vmess", "tuic", "anytls":
 		return true
@@ -747,7 +757,7 @@ func buildAlivePayload(users []User, stats []*v2rayapi.Stat) map[string][]string
 	return payload
 }
 
-func (a *Adapter) collectAndPushAlive() error {
+func (a *Adapter) collectOnlineDevicePayload(ctx context.Context) (map[string][]string, error) {
 	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return err
@@ -758,7 +768,7 @@ func (a *Adapter) collectAndPushAlive() error {
 	request := new(v2rayapi.QueryStatsRequest)
 	response := new(v2rayapi.QueryStatsResponse)
 	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/QueryOnlineIPs", request, response); err != nil {
-		return fmt.Errorf("query sing-box online IPs: %w", err)
+		return nil, fmt.Errorf("query sing-box online IPs: %w", err)
 	}
 	a.mu.Lock()
 	users := append([]User(nil), a.users...)
