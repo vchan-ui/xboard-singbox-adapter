@@ -25,16 +25,16 @@
 
 ## 3. 用户限速：必须满足的正确性条件
 
-- `speed_limit` 的单位必须从 Cedar/Xboard 源码和配置确认后才能转换，不能猜测为 Mbps 或 KB/s。
-- 限速必须挂载在认证用户的数据传输路径，双向分别执行；只影响流量统计、只限制上传或只在 Adapter 侧限速均不合格。
-- 多连接必须共享每用户预算，不能每条连接各自获得完整额度。
-- 动态套餐更新必须更新现有用户的限速状态；删除/禁用用户时清理 limiter。
+- 已核对当前 Cedar/Xboard 源码：`User` / `Plan` 模型注释及迁移注释均定义 `speed_limit` 为 Mbps，`0` 表示不限速。Adapter 将其校验为非负 32 位无符号范围后再同步。
+- 限速挂载在认证用户的数据传输路径，上传 / 下载分别使用令牌桶；TCP `net.Conn`、UDP `PacketConn` 与 TUN `FlowTracker` 均接入共享用户 limiter。
+- 多连接共享每用户上传 / 下载预算，不为每条连接单独分配完整额度。
+- 独立 gRPC `SyncUserSpeedLimits` 接收 `speed>>>{uuid}` 策略；动态更新会替换共享 limiter 的速率，0 表示不限速，用户从同步列表消失时清除 limiter。
 - TCP 流、UDP PacketConn 与 tun Flow 等数据路径都要覆盖或明确列出不支持范围。
 
 ## 4. 推荐实施顺序
 
 1. Adapter 解析并校验 `speed_limit` / `device_limit`，加入单元测试，拒绝负数和溢出值。
-2. 完成限速单位确认与 Core 用户级共享双向 limiter；先做可测的 TCP/UDP 限速测试。
+2. 已完成限速单位确认及 Core 用户级共享双向 limiter 代码；自动化测试覆盖 Mbps 换算、策略更新、取消限速和 RPC 解析，仍需 CI 结果与实测速率验收。
 3. 为设备准入增加面板原子 API 契约（返回 allow / already_registered / limit_reached），再接入 Core 认证路径。
 4. 补齐禁用、过期、套餐变更、节点离线、TTL 清理和多节点并发测试。
 5. 在 Debian 13 VPS 对真实 Xboard 测试节点验收后，才标记为可用。
@@ -44,6 +44,6 @@
 - 用户字段已从面板拉取。
 - 在线 IP 的 Core 查询 RPC 与 Adapter `/alive` 上报已在开发分支实现。
 - `/alivelist` 尚未接入 Adapter。
-- 设备数量限制尚未执行；不能把在线 IP 上报等同于设备限制。
-- 用户级双向限速尚未执行。
-- 尚未完成真实面板互通验收。
+- 设备准入已在 Core TCP / UDP 路由路径接入，使用 WebSocket 全局 IP 快照及节点内 reservation；仍需真实多节点验收。
+- 用户级双向限速已接入 TCP、UDP 和 TUN Flow 数据路径；尚未完成真实节点实测速率与压力验收。
+- 尚未完成真实面板互通验收；不同节点同时接入同一用户的新 IP 仍可能发生最终一致性竞态，强一致准入仍需 Xboard Redis 原子 check-and-reserve API。
