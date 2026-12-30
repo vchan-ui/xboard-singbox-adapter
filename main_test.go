@@ -3,7 +3,10 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
 	"testing"
+
+	"github.com/sagernet/sing-box/experimental/v2rayapi"
 )
 
 func testInbound(t *testing.T, raw []byte) map[string]any {
@@ -146,5 +149,37 @@ func TestBuildRejectsUnsupportedTCPHeader(t *testing.T) {
 	}, []User{{UUID: "user-uuid"}})
 	if err == nil {
 		t.Fatal("expected unsupported TCP HTTP header to be rejected")
+	}
+}
+
+func TestBuildAlivePayloadMapsUUIDsToXboardIDs(t *testing.T) {
+	users := []User{
+		{ID: 21, UUID: "user-a", DeviceLimit: 2},
+		{ID: 22, UUID: "user-b", DeviceLimit: 1},
+		{ID: 0, UUID: "invalid-id"},
+	}
+	stats := []*v2rayapi.Stat{
+		{Name: "online>>>user-a>>>ip>>>203.0.113.8", Value: 1},
+		{Name: "online>>>user-a>>>ip>>>203.0.113.2", Value: 1},
+		{Name: "online>>>user-a>>>ip>>>203.0.113.8", Value: 1},
+		{Name: "online>>>user-b>>>ip>>>2001:db8::1", Value: 1},
+		{Name: "online>>>unknown>>>ip>>>203.0.113.9", Value: 1},
+		{Name: "malformed", Value: 1},
+	}
+	got := buildAlivePayload(users, stats)
+	want := map[string][]string{
+		"21": {"203.0.113.2", "203.0.113.8"},
+		"22": {"2001:db8::1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildAlivePayload() = %#v, want %#v", got, want)
+	}
+}
+
+func TestBuildAlivePayloadClearsDisconnectedKnownUsers(t *testing.T) {
+	got := buildAlivePayload([]User{{ID: 7, UUID: "offline-user"}}, nil)
+	want := map[string][]string{"7": {}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildAlivePayload() = %#v, want %#v", got, want)
 	}
 }
