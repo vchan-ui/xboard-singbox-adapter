@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,6 +297,9 @@ func (a *Adapter) syncOnce() (retErr error) {
 	}
 	if a.lastPush.IsZero() || time.Since(a.lastPush) >= time.Duration(max(c.BaseConfig.PushInterval, 10))*time.Second {
 		if err := a.collectAndPush(); err != nil {
+			return err
+		}
+		if err := a.collectAndPushAlive(); err != nil {
 			return err
 		}
 		a.lastPush = time.Now()
@@ -698,6 +702,80 @@ func (a *Adapter) collectAndPush() error {
 	a.mu.Unlock()
 	return err
 }
+// buildAlivePayload translates the core's UUID-keyed live IP snapshot into
+// Xboard's numeric-user-ID payload. Including an empty list for a known user
+// explicitly clears that user's devices on this node after their last session ends.
+func buildAlivePayload(users []User, stats []*v2rayapi.Stat) map[string][]string {
+	byUUID := make(map[string][]string, len(users))
+	for _, user := range users {
+		if user.UUID != "" && user.ID > 0 {
+			byUUID[user.UUID] = nil
+		}
+	}
+	for _, stat := range stats {
+		if stat == nil {
+			continue
+		}
+		parts := strings.SplitN(stat.Name, ">>>", 4)
+		if len(parts) != 4 || parts[0] != "online" || parts[2] != "ip" || parts[1] == "" || parts[3] == "" {
+			continue
+		}
+		if _, ok := byUUID[parts[1]]; !ok {
+			continue
+		}
+		byUUID[parts[1]] = append(byUUID[parts[1]], parts[3])
+	}
+	idByUUID := make(map[string]string, len(users))
+	for _, user := range users {
+		if user.UUID != "" && user.ID > 0 {
+			idByUUID[user.UUID] = strconv.FormatInt(user.ID, 10)
+		}
+	}
+	payload := make(map[string][]string, len(byUUID))
+	for uuid, ips := range byUUID {
+		unique := make(map[string]struct{}, len(ips))
+		for _, ip := range ips {
+			unique[ip] = struct{}{}
+		}
+		normalized := make([]string, 0, len(unique))
+		for ip := range unique {
+			normalized = append(normalized, ip)
+		}
+		sort.Strings(normalized)
+		payload[idByUUID[uuid]] = normalized
+	}
+	return payload
+}
+
+func (a *Adapter) collectAndPushAlive() error {
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	request := new(v2rayapi.QueryStatsRequest)
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/QueryOnlineIPs", request, response); err != nil {
+		return fmt.Errorf("query sing-box online IPs: %w", err)
+	}
+	a.mu.Lock()
+	users := append([]User(nil), a.users...)
+	a.mu.Unlock()
+	if len(users) == 0 {
+		return nil
+	}
+	payload := buildAlivePayload(users, response.Stat)
+	if len(payload) == 0 {
+		return nil
+	}
+	if err := a.api.post("alive", payload); err != nil {
+		return fmt.Errorf("report online IPs to Xboard: %w", err)
+	}
+	return nil
+}
+
 func (a *Adapter) loadState() error {
 	b, e := os.ReadFile(a.cfg.StatePath)
 	if e != nil {
