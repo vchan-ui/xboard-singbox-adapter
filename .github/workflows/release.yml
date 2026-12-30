@@ -69,7 +69,7 @@ jobs:
         run: |
           git init /tmp/sing-box
           git -C /tmp/sing-box remote add origin https://github.com/vchan-ui/sing-box.git
-          git -C /tmp/sing-box fetch --depth 1 origin 81217cd9270bb2018c56b821c8cf9120190e2fc4
+          git -C /tmp/sing-box fetch --depth 1 origin f24ccd4bc2387ff8ee801fdfb41f58243d92b966
           git -C /tmp/sing-box checkout --detach FETCH_HEAD
           cd /tmp/sing-box
           env -u GOOS -u GOARCH go test -tags with_v2ray_api ./common/trafficcontrol ./experimental/v2rayapi
