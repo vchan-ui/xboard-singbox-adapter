@@ -831,13 +831,22 @@ func (a *Adapter) collectAndPushAlive() error {
 
 func (a *Adapter) setWebSocketConnected(connected bool) {
 	a.mu.Lock()
+	wasConnected := a.websocketConnected
 	a.websocketConnected = connected
 	a.mu.Unlock()
 	if connected {
-		log.Printf("Xboard WebSocket authenticated")
-	} else {
-		log.Printf("Xboard WebSocket disconnected; HTTP alive fallback will maintain node device state")
+		log.Printf("Xboard WebSocket authenticated; waiting for a fresh global device snapshot")
+		return
 	}
+	if wasConnected {
+		// Xboard may clear this node's device records when its WebSocket closes.
+		// Invalidate the cached global snapshot immediately so Core fails open
+		// instead of enforcing a now-incomplete cross-node device view.
+		if err := a.invalidateDeviceSnapshotInCore(); err != nil {
+			log.Printf("invalidate stale Xboard device snapshot in sing-box: %v", err)
+		}
+	}
+	log.Printf("Xboard WebSocket disconnected; HTTP alive fallback will maintain node device state")
 }
 
 func (a *Adapter) isWebSocketConnected() bool {
@@ -917,6 +926,21 @@ func (a *Adapter) pushUserSpeedLimitsToCore() error {
 	response := new(v2rayapi.QueryStatsResponse)
 	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/SyncUserSpeedLimits", request, response); err != nil {
 		return fmt.Errorf("sync user speed limits with sing-box Core: %w", err)
+	}
+	return nil
+}
+
+func (a *Adapter) invalidateDeviceSnapshotInCore() error {
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/InvalidateDeviceState", &v2rayapi.QueryStatsResponse{}, response); err != nil {
+		return fmt.Errorf("invalidate device state in sing-box Core: %w", err)
 	}
 	return nil
 }
