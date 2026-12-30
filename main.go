@@ -331,9 +331,9 @@ func (a *Adapter) syncOnce() (retErr error) {
 			return err
 		}
 	}
-	// User metadata such as device_limit can change without changing the
-	// generated sing-box inbound config. Refresh the user view on every poll;
-	// the next fresh sync.devices event will push the updated policy to Core.
+	// User metadata can change without changing the generated inbound config.
+	// Update the user view before sending metadata-only device and speed policies;
+	// SyncDeviceLimits does not refresh the authoritative WebSocket IP snapshot.
 	a.mu.Lock()
 	a.config = c
 	a.users = append([]User(nil), u.Users...)
