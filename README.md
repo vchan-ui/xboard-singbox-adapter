@@ -380,5 +380,5 @@ Web UI 默认只监听本机。远程查看请使用 SSH 隧道，不要直接�
 注意：安装脚本不会自动创建 Xboard 节点、配置 DNS / 云防火墙或签发证书。真实协议握手、流量入账和重启恢复必须在目标 Windows / Linux 系统分别完成测试。
 
 
-The adapter also sends a metadata-only `SyncDeviceLimits` update on every successful user poll. This updates plan/device-limit changes and removes deleted users' device policy without refreshing the WebSocket global-IP snapshot age; only `sync.devices` refreshes that snapshot. Empty user snapshots clear all device-limit policies. A user removed from the active `/user` response is removed from the generated inbound config (which restarts sing-box and closes existing sessions) as well as the Core policy maps.
+Adapter 在每次成功拉取用户后，都会通过独立的 `SyncDeviceLimits` RPC 同步设备数量策略。套餐 / 设备上限变更和用户删除会及时更新 Core 策略，但不会刷新 WebSocket 全局 IP 快照的有效期；只有新的 `sync.devices` 才会刷新快照。空用户列表会清空设备限制策略。若用户已从有效 `/user` 响应中移除，其 inbound 配置也会更新并重启 sing-box，关闭该进程上的现有会话，同时清除 Core 中该用户的设备策略。
 
