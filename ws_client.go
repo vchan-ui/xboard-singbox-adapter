@@ -140,7 +140,6 @@ func (c *XboardWSClient) runSession(ctx context.Context) error {
 				return err
 			}
 			lastReport = time.Now()
-			backoff = time.Second
 		case "error":
 			var data struct {
 				Message string `json:"message"`
