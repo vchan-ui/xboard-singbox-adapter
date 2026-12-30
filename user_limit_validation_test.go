@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestValidateUserLimits(t *testing.T) {
 	if err := validateUserLimits([]User{{UUID: "normal", SpeedLimit: 100, DeviceLimit: 3}, {UUID: "unlimited"}}); err != nil {
