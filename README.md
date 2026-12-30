@@ -24,7 +24,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 **当前尚未实现或尚未验证：**
 
 - Xboard 用户限速（`speed_limit`）尚未落实到 sing-box 用户级带宽整形。
-- 设备数限制及在线 IP 同步尚未实现（未完整实现 `/alive`、`/alivelist`）。
+- 在线 IP 上报已接入开发分支：Adapter 通过定制 sing-box V2Ray Stats gRPC 查询当前认证用户 IP，并向 UniProxy `/alive` 上报；设备数量限制仍未实现。
 - 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；尚未实现节点在线 IP / 设备数同步（`/alive`、`/alivelist`）。
 - 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
@@ -43,7 +43,8 @@ Cedar / Xboard
                  │
                  ├─ 生成并校验 sing-box 配置
                  ├─ 拉取用户 / 推送流量增量
-                 └─ 本机 V2Ray Stats API（127.0.0.1:10085）
+                 ├─ 本机 V2Ray Stats API（流量统计）
+                 └─ 定制 QueryOnlineIPs RPC（在线 IP 快照）
                               │
                               ▼
                        sing-box inbound
@@ -266,6 +267,7 @@ docker compose down
 - `GET /api/v1/server/UniProxy/config`
 - `GET /api/v1/server/UniProxy/user`
 - `POST /api/v1/server/UniProxy/push`
+- `POST /api/v1/server/UniProxy/alive`（用户 ID → 当前 IP 列表；无连接用户发送空列表以清理该节点旧设备记录）
 - `POST /api/v1/server/UniProxy/status`（`cpu` 百分比；`mem`、`swap`、`disk` 的 `total` / `used` 均为字节）
 
 `push` 使用用户 ID 对应的流量增量 map，流量值为 `[upload_bytes, download_bytes]`。请求认证参数包含 `token`、`node_id` 和 `node_type`。具体字段应以正在使用的 Cedar/Xboard fork 的 API 实际响应为准。
@@ -297,7 +299,7 @@ docker compose logs --tail=300
 
 ### 流量没有入账
 
-确认 sing-box V2Ray API 仅监听本机 `127.0.0.1:10085`，检查用户 UUID 与 Xboard 用户是否匹配，并查看 Adapter 日志中的 `push` 请求错误。不要在不了解后果时手动重置 `state/state.json`。
+确认 定制 sing-box V2Ray API 仅监听本机 `127.0.0.1:10085`；不要用上游未包含 `QueryOnlineIPs` 扩展的 sing-box 二进制替代发行包，检查用户 UUID 与 Xboard 用户是否匹配，并查看 Adapter 日志中的 `push` 请求错误。不要在不了解后果时手动重置 `state/state.json`。
 
 ## 12. 安全注意事项
 
