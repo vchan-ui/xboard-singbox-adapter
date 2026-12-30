@@ -42,7 +42,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.26.11"
           cache: true
 
       - name: Resolve and verify Go dependencies
@@ -67,7 +67,10 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          git clone --depth 1 --branch v1.12.0 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          git init /tmp/sing-box
+          git -C /tmp/sing-box remote add origin https://github.com/vchan-ui/sing-box.git
+          git -C /tmp/sing-box fetch --depth 1 origin 4c3baad8a314e0ff1a7b1446af715149718bb7f5
+          git -C /tmp/sing-box checkout --detach FETCH_HEAD
           cd /tmp/sing-box
           go build -tags with_v2ray_api -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
 
