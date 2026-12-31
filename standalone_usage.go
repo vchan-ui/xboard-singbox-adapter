@@ -64,8 +64,10 @@ func (a *Adapter) accountStandaloneUsage(counters map[string]Counters, countersA
 	disabledAny := false
 	err := a.localStore.Update(func(data *LocalStoreData) error {
 		if data.StatsLast == nil { data.StatsLast = map[string]Counters{} }
+		activeUUIDs := make(map[string]struct{}, len(data.Users))
 		for i := range data.Users {
 			user := &data.Users[i]
+			activeUUIDs[user.UUID] = struct{}{}
 			if countersAvailable {
 				if current, ok := counters[user.UUID]; ok {
 					previous := data.StatsLast[user.UUID]
@@ -84,6 +86,9 @@ func (a *Adapter) accountStandaloneUsage(counters map[string]Counters, countersA
 				user.UpdatedAt = now
 				disabledAny = true
 			}
+		}
+		for uuid := range data.StatsLast {
+			if _, exists := activeUUIDs[uuid]; !exists { delete(data.StatsLast, uuid) }
 		}
 		if disabledAny { data.PolicyApplyPending = true }
 		if countersAvailable { data.UsageUpdatedAt = now }
