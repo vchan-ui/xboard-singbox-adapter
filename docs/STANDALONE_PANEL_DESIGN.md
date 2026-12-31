@@ -113,7 +113,7 @@ Implemented in `standalone_config.go`:
 - `GET /api/local/config/preview` returns a redacted generated preview. UUID/password/private-key values and stats user identifiers are masked. Preview does not write config files or apply/restart the core.
 - The standalone node form now exposes protocol options and a Generate Preview action.
 
-### Stage 4.2 — pinned Core config validation (implementation in progress)
+### Stage 4.2 — pinned Core config validation (implemented; CI verified)
 
 Implemented:
 - `CheckStandaloneConfig` runs the configured `SINGBOX_BIN check -c <private-temp-config>` with a 20-second timeout. The generated config is written to a mode-0600 temporary file inside a mode-0700 directory and removed after validation.
@@ -122,17 +122,16 @@ Implemented:
 - CI runs the generated-config integration test after building the pinned `vchan-ui/sing-box` commit `40183dd001a07a1556ecd4994e1c2c5b87f917de`. The test matrix covers VLESS, VMess and Trojan over TCP, WebSocket, gRPC and HTTPUpgrade, plus SOCKS/TCP, TLS certificate configuration and VLESS Reality over TCP.
 
 Current boundary:
-- The pinned-Core integration tests and full CI matrix must pass before this validation stage is considered complete.
+- GitHub Actions run #392 passed the pinned-Core integration matrix and the full Linux amd64, Linux arm64, Windows amd64 and Docker Compose smoke matrix. Release was skipped as intended.
 - The API checks the binary configured by `SINGBOX_BIN`; packaged builds include the pinned Core from the commit above. Operators who replace that binary outside the package can change the checker version.
 - Config apply, atomic backup/rollback, and independent lifecycle controls are not implemented yet.
-- Config apply, atomic backup/rollback, and independent lifecycle controls are not implemented yet.
 - Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
-- Latest CI is pending; earlier generator runs exposed and fixed a missing model field, a duplicate test fixture name, and a preview credential leak in the stats user list. Do not treat those earlier failed runs as passing.
+- Earlier generator CI runs exposed and fixed a missing model field, a duplicate test fixture name, a preview credential leak in the stats user list, and a missing uTLS build tag for Reality. The final pinned-Core matrix passes.
 
 ## Current known gaps
 
-- Node save persists definitions. Config generation and a redacted preview are now implemented; sing-box validation, installation, application, rollback and lifecycle controls remain pending.
-- `implemented_protocols` and `implemented_transports` report only generator-supported combinations; the pinned-Core validation matrix remains the verification gate.
+- Node save persists definitions; config generation, redacted preview and pinned-Core validation are implemented. Config installation, application, rollback and lifecycle controls remain pending.
+- `implemented_protocols` and `implemented_transports` report only generator-supported combinations, and each advertised protocol/transport combination passes the pinned-Core validation matrix.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
-- Latest commit `48e6c096a0b84dd70d9971a0825a2168d551c9a0` passed GitHub Actions run [#358](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52921317757): Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
+- Latest validation commit `8308e611f41ca364a69b28974974e60c1776ac96` passed GitHub Actions run [#392](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52923804964): pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
