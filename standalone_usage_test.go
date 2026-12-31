@@ -176,3 +176,48 @@ func TestRecordStandalonePolicySyncTruncatesAtUTF8Boundary(t *testing.T) {
 	got := store.Snapshot().PolicySyncError
 	if len(got) > 1024 || !utf8.ValidString(got) { t.Fatalf("stored sync error is not safely truncated: bytes=%d valid=%v", len(got), utf8.ValidString(got)) }
 }
+
+
+func TestStandaloneUsageCheckpointSurvivesStoreReopenAndCoreRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "restart-local.json")
+	store, err := openLocalStore(path)
+	if err != nil { t.Fatal(err) }
+	user := LocalUser{ID:1, Name:"restart-usage", UUID:"88888888-8888-4888-8888-888888888888", Enabled:true}
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Users = append(data.Users, user)
+		data.NextUserID = 2
+		return nil
+	}); err != nil { t.Fatal(err) }
+	adapter := &Adapter{localStore:store}
+	now := time.Now().UTC()
+	if _, err := adapter.accountStandaloneUsage(map[string]Counters{user.UUID:{Up:1000, Down:2000}}, true, now); err != nil { t.Fatal(err) }
+
+	// Reopen the persisted store as if the adapter process had restarted.
+	reopened, err := openLocalStore(path)
+	if err != nil { t.Fatal(err) }
+	restarted := &Adapter{localStore:reopened}
+	if _, err := restarted.accountStandaloneUsage(map[string]Counters{user.UUID:{Up:1000, Down:2000}}, true, now.Add(time.Minute)); err != nil { t.Fatal(err) }
+	got := reopened.Snapshot()
+	if got.Users[0].UploadBytes != 1000 || got.Users[0].DownloadBytes != 2000 {
+		t.Fatalf("restarted Core counters were double-counted: upload=%d download=%d", got.Users[0].UploadBytes, got.Users[0].DownloadBytes)
+	}
+	if got.StatsLast[user.UUID] != (Counters{Up:1000, Down:2000}) {
+		t.Fatalf("persisted traffic checkpoint was not restored: %#v", got.StatsLast)
+	}
+}
+
+func TestStandalonePolicyApplyFailureKeepsPendingMarker(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "pending-local.json"))
+	if err != nil { t.Fatal(err) }
+	user := LocalUser{ID:1, Name:"pending", UUID:"99999999-9999-4999-8999-999999999999", Enabled:false}
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Node = &LocalNodeConfig{ID:"pending-node", Name:"Pending node", Enabled:true, Protocol:"vless", Listen:"127.0.0.1", ListenPort:12345, Transport:"tcp", TLSMode:"none"}
+		data.Users = append(data.Users, user)
+		data.NextUserID = 2
+		data.PolicyApplyPending = true
+		return nil
+	}); err != nil { t.Fatal(err) }
+	adapter := &Adapter{cfg:Settings{XboardEnabled:false, ConfigPath:filepath.Join(t.TempDir(),"sing-box.json"), SingBoxBin:filepath.Join(t.TempDir(),"missing-sing-box"), StatsAddr:"127.0.0.1:10085"}, localStore:store}
+	if err := adapter.syncStandalonePolicies(t.Context()); err == nil { t.Fatal("expected config validation failure") }
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("failed automatic policy apply cleared the pending marker") }
+}
