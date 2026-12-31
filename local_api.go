@@ -117,7 +117,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		if len(parts)!=1 { http.NotFound(w,r); return }
 		switch r.Method {
 		case http.MethodPut:
-			var input struct { Name *string `json:"name"`; Enabled *bool `json:"enabled"`; ExpiresAt **time.Time `json:"expires_at"`; QuotaBytes *int64 `json:"quota_bytes"`; SpeedLimit *int64 `json:"speed_limit_mbps"`; DeviceLimit *int `json:"device_limit"` }
+			var input struct { Name *string `json:"name"`; Enabled *bool `json:"enabled"`; ExpiresAt json.RawMessage `json:"expires_at"`; QuotaBytes *int64 `json:"quota_bytes"`; SpeedLimit *int64 `json:"speed_limit_mbps"`; DeviceLimit *int `json:"device_limit"` }
 			if err:=decodeLocalJSON(w,r,&input); err!=nil { localAPIError(w,400,err); return }
 			var updated LocalUser
 			found := false
@@ -126,7 +126,13 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 					u:=&data.Users[i]
 					if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name) }
 					if input.Enabled!=nil { u.Enabled=*input.Enabled }
-					if input.ExpiresAt!=nil { u.ExpiresAt=*input.ExpiresAt }
+					if len(input.ExpiresAt)>0 {
+						if strings.TrimSpace(string(input.ExpiresAt)) == "null" { u.ExpiresAt=nil } else {
+							var expiry time.Time
+							if err := json.Unmarshal(input.ExpiresAt, &expiry); err != nil { return fmt.Errorf("expires_at must be an RFC3339 timestamp or null: %w", err) }
+							u.ExpiresAt=&expiry
+						}
+					}
 					if input.QuotaBytes!=nil { u.QuotaBytes=*input.QuotaBytes }
 					if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit }
 					if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit }
@@ -178,7 +184,7 @@ func redactLocalSettings(in map[string]any) map[string]any {
 	for k,v:=range in {
 		lower:=strings.ToLower(k)
 		if strings.Contains(lower,"password") || strings.Contains(lower,"private") || strings.Contains(lower,"secret") || strings.Contains(lower,"uuid") || strings.Contains(lower,"key") { out[k]="[write-only]"; continue }
-		if nested,ok:=v.(map[string]any); ok { out[k]=redactLocalSettings(nested) } else { out[k]=v }
+		if nested,ok:=v.(map[string]any); ok { out[k]=redactLocalSettings(nested) } else if list,ok:=v.([]any); ok { out[k]=redactLocalSettingsList(list) } else { out[k]=v }
 	}
 	return out
 }
@@ -186,6 +192,21 @@ func redactLocalSettings(in map[string]any) map[string]any {
  
 // restoreLocalSettings makes redacted write-only values round-trip safely through
 // the management UI. A literal "[write-only]" keeps the previous stored secret.
+func redactLocalSettingsList(input []any) []any {
+	out := make([]any, len(input))
+	for i, value := range input {
+		switch item := value.(type) {
+		case map[string]any:
+			out[i] = redactLocalSettings(item)
+		case []any:
+			out[i] = redactLocalSettingsList(item)
+		default:
+			out[i] = value
+		}
+	}
+	return out
+}
+
 func restoreLocalSettings(input, previous map[string]any) map[string]any {
 	if input == nil { return nil }
 	out := make(map[string]any, len(input))
@@ -196,8 +217,30 @@ func restoreLocalSettings(input, previous map[string]any) map[string]any {
 		if nested, ok := value.(map[string]any); ok {
 			oldNested, _ := previous[key].(map[string]any)
 			out[key] = restoreLocalSettings(nested, oldNested)
+		} else if list, ok := value.([]any); ok {
+			oldList, _ := previous[key].([]any)
+			out[key] = restoreLocalSettingsList(list, oldList)
 		} else {
 			out[key] = value
+		}
+	}
+	return out
+}
+
+func restoreLocalSettingsList(input, previous []any) []any {
+	out := make([]any, len(input))
+	for i, value := range input {
+		switch item := value.(type) {
+		case map[string]any:
+			var old map[string]any
+			if i < len(previous) { old, _ = previous[i].(map[string]any) }
+			out[i] = restoreLocalSettings(item, old)
+		case []any:
+			var old []any
+			if i < len(previous) { old, _ = previous[i].([]any) }
+			out[i] = restoreLocalSettingsList(item, old)
+		default:
+			out[i] = value
 		}
 	}
 	return out
