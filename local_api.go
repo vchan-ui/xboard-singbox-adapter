@@ -17,6 +17,7 @@ const maxLocalAPIRequest = 64 << 10
 
 func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 	mux.HandleFunc("/api/local/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
 		if r.Method != http.MethodGet { methodNotAllowed(w); return }
 		writeJSON(w, map[string]any{
 			"mode": "standalone",
