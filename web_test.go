@@ -46,3 +46,24 @@ func TestRemoteWebBindRequiresCredentials(t *testing.T) {
 		t.Fatal("expected remote bind without credentials to fail")
 	}
 }
+
+func TestWebConfigRequiresHTTPSAndCredentialsForRemoteBind(t *testing.T) {
+	if err := validateWebConfig("0.0.0.0:18443", "admin", "strong-password", "", ""); err == nil {
+		t.Fatal("expected remote HTTP bind to be rejected")
+	}
+	if err := validateWebConfig("0.0.0.0:18443", "", "", "/cert.pem", "/key.pem"); err == nil {
+		t.Fatal("expected remote bind without credentials to be rejected")
+	}
+	if err := validateWebConfig("0.0.0.0:18443", "admin", "strong-password", "/cert.pem", "/key.pem"); err != nil {
+		t.Fatalf("valid HTTPS remote bind rejected: %v", err)
+	}
+}
+
+func TestWebConfigAllowsLoopbackHTTPAndRejectsIncompleteTLS(t *testing.T) {
+	if err := validateWebConfig("127.0.0.1:9090", "", "", "", ""); err != nil {
+		t.Fatalf("loopback HTTP should remain supported: %v", err)
+	}
+	if err := validateWebConfig("127.0.0.1:9090", "", "", "/cert.pem", ""); err == nil {
+		t.Fatal("expected incomplete TLS certificate pair to be rejected")
+	}
+}
