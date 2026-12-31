@@ -106,5 +106,5 @@ Implemented:
 - Node save persists definitions only. It does not generate, validate, install, or apply sing-box configuration.
 - `implemented_protocols` and `implemented_transports` remain empty until actual generation and Core validation exist.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
-- No successful CI result has yet been confirmed for the latest commit. A queued workflow is not a pass.
+- Latest commit `48e6c096a0b84dd70d9971a0825a2168d551c9a0` passed GitHub Actions run [#358](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52921317757): Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
