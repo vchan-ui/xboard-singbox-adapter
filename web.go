@@ -166,7 +166,7 @@ func startWeb(a *Adapter) error {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method == http.MethodPost && r.Header.Get("Origin") != "" {
+		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete || r.Method == http.MethodPatch) && r.Header.Get("Origin") != "" {
 			origin, err := url.Parse(r.Header.Get("Origin"))
 			if err != nil || origin.Host != r.Host {
 				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
