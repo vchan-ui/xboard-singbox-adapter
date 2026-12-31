@@ -228,6 +228,8 @@ func (a *Adapter) runStandaloneWorker(ctx context.Context) {
 // It respects explicit manual stops and disabled/missing nodes, and applies an
 // exponential retry delay after repeated startup failures.
 func (a *Adapter) ensureStandaloneCoreRunning(now time.Time) error {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	if a.cfg.XboardEnabled || a.localStore == nil || a.isSingBoxRunning() || a.isManualStopped() {
 		return nil
 	}
