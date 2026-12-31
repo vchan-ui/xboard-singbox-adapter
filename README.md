@@ -223,15 +223,15 @@ TLS 节点需要自行准备与节点域名匹配的证书和私钥：
 
 VLESS Reality 使用 Reality 参数，不要将 Reality 私钥当作普通 TLS 证书私钥。安装脚本不会自动签发证书。
 
-### Web UI 远程访问
+### Web UI HTTPS、自定义域名与隐藏端口
 
-Web UI 默认只监听本机 `127.0.0.1:9090`。推荐使用 SSH 隧道，不要直接将管理端口暴露到公网：
+Web UI 在 VPS 上仅监听 `127.0.0.1`，本机上游端口可自定义（例如 `9090`），不会作为公网入口展示。推荐通过 VPS Nginx 终止 HTTPS：将你自己的管理子域名（例如 `my.cloudaddy.top`）解析到 VPS，准备与该域名匹配的 TLS 证书，然后运行：
 
 ```bash
-ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
+sudo bash deploy/configure-webui.sh
 ```
 
-然后在本地浏览器打开 `http://127.0.0.1:9090`。此方式仅用于本机/SSH 隧道访问。更多细节见 [Windows / Linux 安装指南](docs/INSTALL.md)。
+脚本会询问域名、本机上游端口、证书/私钥路径和 Web UI 登录凭据，生成 Nginx HTTPS 反向代理。公网访问使用 `https://my.cloudaddy.top`（标准 443 端口不需要写在 URL 中）；Adapter 的本机端口不对公网开放。以后更换域名时重新运行脚本并提供新域名对应的证书即可。DNS A/AAAA 记录必须指向该 VPS，且公网 80/443 端口可达。该脚本管理自己的 Nginx 配置文件，不会自动申请证书；可先使用 Certbot 等工具签发证书。详细步骤见 [Windows / Linux 安装指南](docs/INSTALL.md)。
 
 ## 6. 环境变量
 
@@ -251,8 +251,7 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
 | `TLS_CERT_FILE` | 节点协议使用的 TLS 证书路径 |
 | `TLS_KEY_FILE` | 节点协议使用的 TLS 私钥路径 |
 | `WEB_ADDR` | Web UI 本地监听 IP:端口，默认 `127.0.0.1:9090`；不是公网域名 |
-| `WEB_USERNAME` / `WEB_PASSWORD` | Web UI Basic Auth；非本机监听时必填 |
-| `WEB_TLS_CERT_FILE` / `WEB_TLS_KEY_FILE` | Web UI HTTPS 证书与私钥，必须同时配置；非本机监听时强制要求 HTTPS |
+| `WEB_USERNAME` / `WEB_PASSWORD` | Web UI Basic Auth；通过 Nginx 公开访问时必须配置强密码 |
 
 修改 `.env` 后重建：
 
