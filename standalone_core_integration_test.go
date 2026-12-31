@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -108,7 +107,6 @@ func TestStandaloneCorePolicyRPCIntegration(t *testing.T) {
 	if _, err := queryStandaloneTraffic(verifyCtx, statsAddr); err != nil {
 		t.Fatalf("QueryStats after policy RPC updates: %v", err)
 	}
-	_ = fmt.Sprintf("%s", statsAddr) // keep the address useful in verbose test output
 	t.Logf("pinned Core accepted QueryStats, QueryOnlineIPs, SyncUserSpeedLimits, SyncDeviceState and SyncDeviceLimits on %s", statsAddr)
 }
 
