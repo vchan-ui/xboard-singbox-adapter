@@ -120,7 +120,7 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 	var counters map[string]Counters
 	var queryErr error
 	if a.isSingBoxRunning() { counters, queryErr = queryStandaloneTraffic(ctx, a.cfg.StatsAddr) }
-	_, accountErr := a.accountStandaloneUsage(counters, queryErr == nil && counters != nil, time.Now().UTC())
+	disabledAny, accountErr := a.accountStandaloneUsage(counters, queryErr == nil && counters != nil, time.Now().UTC())
 	if accountErr != nil { return accountErr }
 	if queryErr != nil && a.isSingBoxRunning() { log.Printf("standalone traffic accounting unavailable: %v", queryErr) }
 
@@ -133,19 +133,39 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 	if a.isSingBoxRunning() {
 		if err := a.pushStandaloneUserPolicies(users); err != nil { log.Printf("sync standalone speed/device limits: %v", err) }
 	}
-	if _, err := a.accountStandaloneUsage(nil, false, time.Now().UTC()); err != nil { return err }
 	// Expiry/quota state is reflected in the generated config immediately.
-	changed := false
-	for _, user := range a.localStore.Snapshot().Users {
-		if !user.Enabled { continue }
-		if (user.ExpiresAt != nil && !user.ExpiresAt.After(time.Now())) || (user.QuotaBytes > 0 && user.UploadBytes >= user.QuotaBytes-user.DownloadBytes) {
-			changed = true; break
-		}
-	}
-	if changed {
+	if disabledAny {
 		if err := a.applyStandalonePolicyConfig(); err != nil { return fmt.Errorf("apply expiry/quota suspension: %w", err) }
 	}
 	return nil
+}
+
+func queryStandaloneOnlineIPs(ctx context.Context, addr string, users []User) (map[string][]string, error) {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil { return nil, err }
+	defer conn.Close()
+	queryCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(queryCtx, "/v2ray.core.app.stats.command.StatsService/QueryOnlineIPs", &v2rayapi.QueryStatsRequest{}, response); err != nil {
+		return nil, fmt.Errorf("query standalone online IPs: %w", err)
+	}
+	payload := buildAlivePayload(users, response.Stat)
+	return payload, nil
+}
+
+func (a *Adapter) runStandaloneWorker(ctx context.Context) {
+	interval := time.Duration(a.cfg.PollSeconds) * time.Second
+	if interval < 10*time.Second { interval = 10*time.Second }
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err := a.syncStandalonePolicies(ctx); err != nil { log.Printf("standalone policy sync failed: %v", err) }
+		select {
+		case <-ctx.Done(): return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (a *Adapter) pushStandaloneUserPolicies(users []User) error {
