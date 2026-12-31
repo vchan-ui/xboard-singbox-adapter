@@ -7,7 +7,7 @@ RUN git init /src/sing-box \
  && git -C /src/sing-box fetch --depth 1 origin ${SINGBOX_COMMIT} \
  && git -C /src/sing-box checkout --detach FETCH_HEAD
 WORKDIR /src/sing-box
-RUN CGO_ENABLED=0 go build -tags with_v2ray_api -trimpath -ldflags "-s -w" -o /out/sing-box ./cmd/sing-box
+RUN CGO_ENABLED=0 go build -tags with_v2ray_api,with_utls -trimpath -ldflags "-s -w" -o /out/sing-box ./cmd/sing-box
 
 FROM golang:1.26.11-bookworm AS adapter-builder
 WORKDIR /src
