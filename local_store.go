@@ -63,6 +63,8 @@ type LocalStoreData struct {
 	StatsLast     map[string]Counters `json:"stats_last,omitempty"`
 	UsageUpdatedAt time.Time `json:"usage_updated_at,omitempty"`
 	PolicyApplyPending bool `json:"policy_apply_pending,omitempty"`
+	PolicySyncUpdatedAt time.Time `json:"policy_sync_updated_at,omitempty"`
+	PolicySyncError string `json:"policy_sync_error,omitempty"`
 }
 
 type LocalStore struct {
