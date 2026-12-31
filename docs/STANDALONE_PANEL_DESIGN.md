@@ -245,3 +245,11 @@ Current boundary:
 - Added a failed automatic policy-apply test using an unavailable Core binary and verifies that the pending marker remains set for retry rather than being cleared on validation failure.
 - These tests complement the existing quota/expiry accounting and transactional config apply/rollback tests. They do not yet simulate a full production VPS process crash/recovery cycle.
 - CI validation is pending. No VPS deployment, Xboard connection or Release is performed.
+
+
+### Stage 4.5.7 — real Core config lifecycle integration (implementation added; CI pending)
+
+- Added an integration test that uses the exact pinned sing-box binary from CI and the adapter's real standalone apply/rollback methods.
+- The test starts an adapter-managed Core from an initial generated config, applies a changed listen port (requiring the old child to stop and a new child to start), verifies the Stats RPC becomes available again, then rolls back to the previous config and verifies the Core is running with the original listen port.
+- It asserts that the active and rollback config files are exchanged as expected. This is a local CI integration test, not a VPS deployment or an external client acceptance test.
+- The test is wired into the Linux amd64 pinned-Core validation step. Full CI is pending.
