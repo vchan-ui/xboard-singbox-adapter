@@ -146,7 +146,7 @@ Important boundaries:
 - Quota/expiry enforcement changes the local user state and generated inbound user list. Enforcement is only active after the generated config is successfully applied; the persisted pending marker causes retries if that step fails.
 - CI verification is pending. VPS acceptance and real client interoperability remain later validation steps.
 
-### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verification pending)
+### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verified)
 
 Implemented:
 - Added standalone-only Core status endpoint `GET /api/local/core/status`, reporting whether the adapter owns a running child, PID, start time, uptime, rollback availability, and the last child exit/error.
@@ -159,7 +159,7 @@ Implemented:
 Current boundary:
 - The status API reports only the child process created by this Adapter. An externally managed sing-box process is intentionally reported as not managed/not running by this panel.
 - Core version reporting and external systemd integration are not included in this stage.
-- CI verification is pending; VPS/client acceptance remains separate.
+- GitHub Actions run #425 passed Linux amd64/arm64, Windows amd64, Windows installer validation, and Docker Compose runtime smoke; Release was skipped. VPS/client acceptance remains separate.
 
 ### Stage 4.3 — transactional config apply and rollback (implemented; CI verified)
 
