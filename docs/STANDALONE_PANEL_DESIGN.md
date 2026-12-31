@@ -1,0 +1,77 @@
+# Standalone Node Management Panel Design
+
+## Status
+
+This document defines the implementation boundary for the standalone management mode. It does not claim that the features below are implemented. The current standalone mode serves the embedded dashboard, status, traffic, and logs; it intentionally disables Xboard sync/start/restart actions and has no local node or user configuration store.
+
+## Goals
+
+Provide a genuinely usable local control plane when `XBOARD_ENABLED=false`, without requiring Xboard credentials or calling Xboard APIs. Preserve the existing Xboard-connected mode and its API behavior.
+
+## Architecture
+
+- Keep the Web UI bound to loopback. Remote access remains the responsibility of an HTTPS reverse proxy.
+- Add a local persistent store under the configured state directory (atomic write via temporary file + rename, restrictive permissions, schema version, backup before migrations).
+- Separate the two modes explicitly: Xboard mode remains panel-authoritative; standalone mode is locally authoritative. Never mix Xboard-sourced users/config with local records.
+- All mutating API routes require the existing Web UI authentication and same-origin protection. Validate method, content type, request size, IDs, UUIDs, ports, protocol-specific fields, and reject unknown fields where practical.
+- Never write a new sing-box config directly over the active config. Generate to a temporary file, run `sing-box check`, atomically replace only after validation, then perform a controlled process restart. On failure, retain the last known-good config and report the error.
+- Do not expose sing-box Stats API or local store paths in the browser.
+
+## Data model (v1)
+
+### Node configuration
+
+One local node per Adapter instance in v1:
+- `id`, `name`, `enabled`
+- `protocol`: vless, trojan, hysteria2, shadowsocks, vmess, tuic, anytls, socks
+- `listen`, `listen_port`
+- `transport`: tcp, ws, grpc, httpupgrade (only transports implemented by the existing adapter)
+- `transport_settings`
+- `tls_mode`: none, tls, reality (only where protocol supports it)
+- protocol-specific options, with secrets write-only in API responses
+- created/updated timestamps
+
+The first release must reject unsupported protocol/transport combinations instead of silently dropping fields. It must not advertise XHTTP/H2C or other transports until the pinned Core and adapter implement and test them.
+
+### Local users
+
+- Numeric stable local ID, display name, UUID/password credential, enabled flag
+- Optional expiry timestamp, upload/download quota bytes, speed limit, device limit
+- Usage counters and timestamps
+- Credentials are never returned in list responses after creation; provide an explicit rotate-credential action.
+
+## API surface (v1)
+
+- `GET /api/local/config` — read non-secret node configuration and capability metadata.
+- `PUT /api/local/config` — validate and persist node configuration; do not apply implicitly.
+- `POST /api/local/config/apply` — generate, check, atomically install, and restart sing-box.
+- `GET /api/local/users` — list users with masked credentials.
+- `POST /api/local/users` — create a user and return the credential once.
+- `PUT /api/local/users/{id}` — update metadata/limits; credential changes use rotation.
+- `DELETE /api/local/users/{id}` — remove a user and apply the resulting config safely.
+- `POST /api/local/users/{id}/rotate-credential` — rotate and return the new credential once.
+- `GET /api/local/capabilities` — return only verified protocol and transport combinations.
+
+Every route must return a clear `409` in Xboard mode. No placeholder success responses.
+
+## Implementation stages
+
+1. Storage, validation, local config/user models, and unit tests.
+2. Local API handlers with authorization, input limits, concurrency control, and integration tests.
+3. Dashboard navigation and working node/user forms; surface API errors and operation state.
+4. Safe sing-box config generation, check/apply/rollback, lifecycle controls, and tests against the pinned Core.
+5. Usage accounting, expiry/quota enforcement, speed/device policy wiring, and live status.
+6. Debian 13 VPS acceptance: create test node/user, apply, validate generated config, connect a test client, verify counters and restart/rollback behavior.
+
+## Safety and compatibility constraints
+
+- Existing `XBOARD_ENABLED=true` behavior must remain unchanged.
+- Standalone mode must not require or contact Xboard.
+- No public listener: `WEB_ADDR` remains loopback-only; use HTTPS reverse proxy for remote access.
+- Destructive actions require explicit confirmation in the UI.
+- Config apply must fail closed on validation errors and preserve the last known-good config.
+- CI success is not equivalent to real protocol interoperability. Real client connection and traffic accounting are required before calling the panel production-ready.
+
+## Current known gap
+
+The current dashboard buttons call only the existing status/sync/start/stop/restart endpoints. The standalone backend intentionally returns conflicts for Xboard-only actions, and there are no local node/user CRUD routes or editable forms. This is why the current page behaves like a status display rather than an independent management panel.
