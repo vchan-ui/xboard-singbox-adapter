@@ -267,6 +267,16 @@ func restoreLocalSettingsList(input, previous []any) []any {
 }
 
 func redactGeneratedConfig(config map[string]any) {
+	if experimental, ok := config["experimental"].(map[string]any); ok {
+		if api, ok := experimental["v2ray_api"].(map[string]any); ok {
+			if stats, ok := api["stats"].(map[string]any); ok {
+				if users, ok := stats["users"].([]any); ok {
+					for i := range users { users[i] = "[write-only]" }
+					stats["users"] = users
+				}
+			}
+		}
+	}
 	inbounds, _ := config["inbounds"].([]any)
 	for _, rawInbound := range inbounds {
 		inbound, _ := rawInbound.(map[string]any)
