@@ -2,6 +2,8 @@
 
 Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 Adapter 和一个 sing-box 实例，通过 Xboard UniProxy API 拉取节点配置与用户，并将 sing-box 用户级流量统计增量回传面板。
 
+> **开发分支验收记录（2026-12-31）**：Adapter 分支 `feature/unified-xboard-completion` 的 GitHub Actions Run [#314](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52886183694) 已通过（5 个 Jobs：Windows installer 校验、Docker Compose 构建与运行冒烟测试、Linux amd64、Linux arm64、Windows amd64）。该结果证明对应 CI 环境中的构建和自动化测试通过，不代表已完成 VPS 实机、真实 Xboard 节点互通或生产验收。Release job 按当前决策跳过；未发布新 Release、未打新 Tag、未合并主分支。
+
 > **当前版本：v0.5.0（含 Web UI、节点资源状态上报及 Windows / Linux 原生安装包；实验 / 联调版本）**  
 > 当前开发分支已接入用户级双向限速和设备准入代码，并通过自动化构建/单元测试后方可视为代码验证；真实 Cedar/Xboard 节点互通、多节点设备限制、限速实测速率及长期运行恢复仍需测试环境验收。请先使用独立测试节点和测试账号，不要直接承载正式付费用户。
 
@@ -22,13 +24,29 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 - 按统计增量调用 UniProxy `push` API；本地保存统计快照，降低进程重启后重复入账的风险。
 - 每台 VPS 使用独立的 Node ID、节点类型、端口和证书配置。
 
-**当前尚未实现或尚未验证：**
+**已接入开发分支、但仍需真实环境验收：**
 
-- Xboard 用户级双向限速已接入 sing-box Core：按用户 UUID 共享上传 / 下载令牌桶，覆盖 TCP、UDP 与 TUN Flow；`speed_limit` 单位为 Mbps，0 表示不限速。策略由独立 gRPC `SyncUserSpeedLimits` 同步，不依赖 WebSocket 设备快照；预算在每个 Core 节点本地共享，不是跨节点的全局总带宽预算。
-- 本节点在线 IP 已通过 UniProxy `/alive` 上报；开发分支新增 Xboard WebSocket 跨节点设备快照同步客户端。sing-box Core 已接入快照准入检查：对 TCP / UDP 路由按用户 UUID 与来源 IP 去重，使用本机 reservation 防止同节点并发连接绕过限制；快照超过 90 秒会 fail-open。由于 Xboard 当前接口不是原子预留，多节点同时出现新 IP 时仍可能短暂超限，不能宣称强一致。
-- 已实现 Cedar/Xboard UniProxy `/status` 节点资源上报（CPU、内存、Swap、磁盘）；设备数量限制与用户级双向限速已接入开发分支，但仍需真实面板 / 多节点 / 实测速率验收。
-- 各协议真实握手及各协议下 V2Ray API 用户流量归属仍需逐一联调。
+- **用户级双向限速（代码已接入）**：按用户 UUID 共享上传 / 下载令牌桶，覆盖 TCP、UDP 与 TUN Flow；`speed_limit` 单位为 Mbps，0 表示不限速。策略由独立 gRPC `SyncUserSpeedLimits` 同步，不依赖 WebSocket 设备快照；预算在每个 Core 节点本地共享，不是跨节点的全局总带宽预算。CI 通过不等于真实链路实测速率已验收。
+- **在线 IP 与设备准入（代码已接入）**：本节点在线 IP 通过 UniProxy `/alive` 上报；WebSocket 客户端接收全局设备快照。Core 对 TCP / UDP 路由按用户 UUID 与来源 IP 去重，并用节点内 reservation 防止同节点并发绕过限制；快照超过 90 秒会 fail-open。Xboard 当前接口不是跨节点原子预留，多节点同时出现新 IP 时仍可能短暂超限，不能宣称强一致。
+- **节点资源状态上报**：已实现 Cedar/Xboard UniProxy `/status`（CPU、内存、Swap、磁盘）。上述资源上报、设备准入及限速仍需在真实面板和 VPS 上完成端到端验收。
+- 各协议真实握手、各协议下 V2Ray API 用户流量归属、真实限速速率、设备上限边界、断线重连和长期运行恢复仍需逐一联调。
 - 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
+
+## 开发分支验收边界
+
+| 验收项 | 当前状态 |
+|---|---|
+| Windows amd64 构建 | <badge color="success">CI 通过</badge> |
+| Linux amd64 / arm64 构建 | <badge color="success">CI 通过</badge> |
+| Docker Compose 构建与运行冒烟测试 | <badge color="success">CI 通过</badge> |
+| Windows 安装脚本语法校验 | <badge color="success">CI 通过</badge> |
+| Web UI 部署助手模拟集成测试 | <badge color="success">CI 通过</badge> |
+| VPS 实际安装、HTTPS 域名访问 | <badge color="warning">待实测</badge> |
+| 真实 Cedar/Xboard 节点连接及流量入账 | <badge color="warning">待实测</badge> |
+| 多 VPS 设备限制、TCP/UDP/TUN 实测速率 | <badge color="warning">待实测</badge> |
+| 长期运行、断线恢复及生产稳定性 | <badge color="warning">待实测</badge> |
+
+Run #314：[#52886183694](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52886183694)。本次仅记录 CI 自动化验收，不代表发布版本。请勿将 v0.5.0 Release 与当前开发分支功能混为一谈。
 
 ## 2. 架构
 
