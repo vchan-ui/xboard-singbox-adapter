@@ -128,7 +128,7 @@ Current boundary:
 - Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
 - Earlier generator CI runs exposed and fixed a missing model field, a duplicate test fixture name, a preview credential leak in the stats user list, and a missing uTLS build tag for Reality. The final pinned-Core matrix passes.
 
-### Stage 4.5.1 — standalone usage accounting and policy enforcement (implementation committed; CI pending)
+### Stage 4.5.1 — standalone usage accounting and policy enforcement (implemented; CI verified)
 
 Implemented in `standalone_usage.go`:
 - A background worker runs in standalone mode at the configured poll interval (minimum 10 seconds) and reads per-user cumulative traffic from the loopback-only V2Ray Stats RPC.
@@ -144,7 +144,7 @@ Important boundaries:
 - Traffic polling requires the adapter-managed Core and its loopback Stats API to be running. If Stats RPC is unavailable, the worker still evaluates expiry but does not fabricate traffic deltas.
 - The adapter uses the custom sing-box fork's policy RPC methods; a real client session must still be used to verify speed shaping, device rejection and live IP reporting end-to-end.
 - Quota/expiry enforcement changes the local user state and generated inbound user list. Enforcement is only active after the generated config is successfully applied; the persisted pending marker causes retries if that step fails.
-- CI verification is pending. VPS acceptance and real client interoperability remain later validation steps.
+- GitHub Actions run #443 passed Linux amd64/arm64, Windows amd64, Windows installer validation, and Docker Compose build/runtime smoke; Release was skipped. VPS acceptance and real client interoperability remain later validation steps.
 
 ### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verified)
 
@@ -181,6 +181,6 @@ Current boundary:
 
 - Node save persists definitions; config generation, redacted preview, pinned-Core validation, transactional apply/rollback, adapter-managed Core lifecycle, standalone usage accounting and policy RPC wiring are implemented.
 - `implemented_protocols` and `implemented_transports` report only generator-supported combinations, and each advertised protocol/transport combination passes the pinned-Core validation matrix.
-- Standalone traffic accounting, quota/expiry suspension and speed/device policy RPC wiring are implemented; the new stage's CI and real-client enforcement checks are pending.
+- Standalone traffic accounting, quota/expiry suspension and speed/device policy RPC wiring are implemented and CI verified in run #443; real-client enforcement checks remain pending.
 - Latest full validation commit `783a1c46b403887f0c0df2d9bd445df20a61b13d` passed GitHub Actions run [#413](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52925971860): Go tests, pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
