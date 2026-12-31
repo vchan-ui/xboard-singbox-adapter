@@ -149,5 +149,5 @@ func TestStandaloneCapabilitiesReportOnlyGeneratedProtocols(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil { t.Fatal(err) }
 	protocols := result["implemented_protocols"].([]any)
 	if len(protocols) != 4 { t.Fatalf("implemented protocols=%v", protocols) }
-	if result["config_generation"] != true || result["config_apply"] != false { t.Fatalf("unexpected capabilities: %#v", result) }
+	if result["config_generation"] != true || result["config_validation"] != true || result["config_apply"] != false { t.Fatalf("unexpected capabilities: %#v", result) }
 }
