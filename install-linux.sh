@@ -34,20 +34,12 @@ chmod 0700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs"
 id adapter >/dev/null 2>&1 || useradd --system --home-dir "$INSTALL_DIR" --shell /usr/sbin/nologin adapter
 
 if [[ ! -f "$INSTALL_DIR/.env" ]]; then
-  read -r -p "Xboard 面板基础地址（例如 https://panel.example.com）: " PANEL_URL
-  [[ "$PANEL_URL" =~ ^https?://[^[:space:]]+$ ]] || fail "面板地址格式不正确"
-  read -r -s -p "Xboard server_token（不回显）: " TOKEN; printf '\n'
-  [[ -n "$TOKEN" ]] || fail "Token 不能为空"
-  read -r -p "Node ID: " NODE_ID
-  [[ -n "$NODE_ID" ]] || fail "Node ID 不能为空"
-  read -r -p "节点类型 [vless/trojan/hysteria/socks/shadowsocks/vmess/tuic/anytls]: " NODE_TYPE
-  NODE_TYPE="${NODE_TYPE,,}"
-  case "$NODE_TYPE" in vless|trojan|hysteria|socks|shadowsocks|vmess|tuic|anytls) ;; *) fail "不支持的节点类型" ;; esac
   cat > "$INSTALL_DIR/.env" <<ENV
-XBOARD_BASE_URL=$PANEL_URL
-XBOARD_SERVER_TOKEN=$TOKEN
-XBOARD_NODE_ID=$NODE_ID
-XBOARD_NODE_TYPE=$NODE_TYPE
+XBOARD_ENABLED=false
+XBOARD_BASE_URL=
+XBOARD_SERVER_TOKEN=
+XBOARD_NODE_ID=
+XBOARD_NODE_TYPE=
 SINGBOX_BIN=$INSTALL_DIR/sing-box
 SINGBOX_CONFIG_PATH=$INSTALL_DIR/config/config.json
 SINGBOX_STATS_ADDR=127.0.0.1:10085
@@ -60,7 +52,6 @@ TLS_CERT_FILE=$INSTALL_DIR/certs/fullchain.pem
 TLS_KEY_FILE=$INSTALL_DIR/certs/privkey.pem
 ENV
   chmod 0600 "$INSTALL_DIR/.env"
-  unset TOKEN
 else
   log "发现现有 .env，保留原配置，不覆盖"
 fi
