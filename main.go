@@ -33,6 +33,7 @@ type Settings struct {
 	StatsAddr, CertFile, KeyFile      string
 	WSURL, WSToken                    string
 	PollSeconds                       int
+	XboardEnabled                    bool
 }
 
 type XClient struct {
@@ -118,7 +119,7 @@ func env(k, def string) string {
 	return def
 }
 func loadSettings() (Settings, error) {
-	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60, WSURL: strings.TrimSpace(os.Getenv("XBOARD_WS_URL")), WSToken: strings.TrimSpace(os.Getenv("XBOARD_WS_TOKEN"))}
+	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60, XboardEnabled: strings.EqualFold(env("XBOARD_ENABLED", "true"), "true"), WSURL: strings.TrimSpace(os.Getenv("XBOARD_WS_URL")), WSToken: strings.TrimSpace(os.Getenv("XBOARD_WS_TOKEN"))}
 	if n, e := strconv.Atoi(env("POLL_SECONDS", "60")); e == nil && n >= 10 {
 		s.PollSeconds = n
 	}
@@ -127,24 +128,26 @@ func loadSettings() (Settings, error) {
 	if statsErr != nil || statsIP == nil || !statsIP.IsLoopback() {
 		return s, errors.New("SINGBOX_STATS_ADDR must bind to a loopback address; the local Stats RPC is unauthenticated")
 	}
-	if s.BaseURL == "" || s.Token == "" || s.NodeID == "" {
-		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required")
+	if s.XboardEnabled && (s.BaseURL == "" || s.Token == "" || s.NodeID == "") {
+		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required when XBOARD_ENABLED=true")
 	}
-	if (s.WSURL == "") != (s.WSToken == "") {
+	if s.XboardEnabled && (s.WSURL == "") != (s.WSToken == "") {
 		return s, errors.New("XBOARD_WS_URL and XBOARD_WS_TOKEN must be configured together")
 	}
-	if s.WSURL != "" {
+	if s.XboardEnabled && s.WSURL != "" {
 		u, err := url.Parse(s.WSURL)
 		if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" || u.Port() == "" {
 			return s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")
 		}
 	}
-	nodeID, err := strconv.ParseInt(s.NodeID, 10, 64)
-	if err != nil || nodeID <= 0 {
-		return s, errors.New("XBOARD_NODE_ID must be a positive numeric node ID")
-	}
-	if !supportedNodeType(s.NodeType) {
-		return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
+	if s.XboardEnabled {
+		nodeID, err := strconv.ParseInt(s.NodeID, 10, 64)
+		if err != nil || nodeID <= 0 {
+			return s, errors.New("XBOARD_NODE_ID must be a positive numeric node ID")
+		}
+		if !supportedNodeType(s.NodeType) {
+			return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
+		}
 	}
 	return s, nil
 }
@@ -207,9 +210,16 @@ func main() {
 	}
 	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
 	_ = a.loadState()
-	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	if cfg.XboardEnabled {
+		log.Printf("adapter started in Xboard mode: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	} else {
+		log.Printf("adapter started in standalone WebUI mode; Xboard API and NodeWorker are disabled")
+	}
 	if err := startWeb(a); err != nil {
 		log.Fatalf("start Web UI: %v", err)
+	}
+	if !cfg.XboardEnabled {
+		select {}
 	}
 	if err := a.loop(); err != nil {
 		log.Fatal(err)
