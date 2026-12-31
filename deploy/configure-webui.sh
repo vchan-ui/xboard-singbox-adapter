@@ -5,6 +5,7 @@ INSTALL_DIR="${INSTALL_DIR:-/opt/xboard-singbox-adapter}"
 SERVICE="xboard-singbox-adapter"
 ENV_FILE="$INSTALL_DIR/.env"
 NGINX_FILE="/etc/nginx/sites-available/xboard-adapter-webui.conf"
+NGINX_RELOAD_MODE="systemd"
 
 fail(){ printf '\n[ERROR] %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || fail "请使用 sudo：sudo bash deploy/configure-webui.sh"
@@ -47,7 +48,37 @@ WEB_PASSWORD=$WEB_PASS
 ENV
 chmod 0600 "$ENV_FILE"
 
-if [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]]; then
+if [[ -d /www/server/panel/vhost/nginx ]]; then
+  # aaPanel-managed Nginx: keep the virtual host in the panel's included vhost directory.
+  NGINX_FILE="/www/server/panel/vhost/nginx/xboard-adapter-webui.conf"
+  NGINX_RELOAD_MODE="aapanel"
+  cat > "$NGINX_FILE" <<NGINX
+server {
+    listen 80;
+    server_name $DOMAIN;
+    return 301 https://\$host\$request_uri;
+}
+server {
+    listen 443 ssl http2;
+    server_name $DOMAIN;
+    ssl_certificate $CERT_FILE;
+    ssl_certificate_key $KEY_FILE;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:WebUI_TLS:10m;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    location / {
+        proxy_pass http://127.0.0.1:$BACKEND_PORT;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 60s;
+    }
+}
+NGINX
+elif [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]]; then
   NGINX_FILE="/etc/nginx/sites-available/xboard-adapter-webui.conf"
   cat > "$NGINX_FILE" <<NGINX
 server {
@@ -118,7 +149,15 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 curl -fsS "http://127.0.0.1:$BACKEND_PORT/api/status" >/dev/null || fail "Adapter Web UI 本机健康检查失败"
-systemctl reload nginx
+if [[ "$NGINX_RELOAD_MODE" == "aapanel" ]]; then
+  if [[ -x /etc/init.d/nginx ]]; then
+    /etc/init.d/nginx reload
+  else
+    nginx -s reload
+  fi
+else
+  systemctl reload nginx
+fi
 
 printf '\n配置完成：\n'
 printf '  管理入口：https://%s\n' "$DOMAIN"
