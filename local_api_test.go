@@ -58,3 +58,21 @@ func TestLocalAPIUnavailableInXboardMode(t *testing.T) {
 	resp,err:=http.Get(s.URL+"/api/local/users"); if err!=nil { t.Fatal(err) }; defer resp.Body.Close()
 	if resp.StatusCode!=http.StatusConflict { t.Fatalf("status=%d, want 409",resp.StatusCode) }
 }
+
+ 
+func TestRestoreLocalSettingsPreservesRedactedSecrets(t *testing.T) {
+	previous := map[string]any{
+		"server_name": "edge.example.com",
+		"private_key": "stored-private-key",
+		"nested": map[string]any{"password": "stored-password"},
+	}
+	input := map[string]any{
+		"server_name": "edge.example.com",
+		"private_key": "[write-only]",
+		"nested": map[string]any{"password": "[write-only]"},
+	}
+	got := restoreLocalSettings(input, previous)
+	if got["private_key"] != "stored-private-key" { t.Fatalf("private key was not preserved: %#v", got) }
+	nested, _ := got["nested"].(map[string]any)
+	if nested["password"] != "stored-password" { t.Fatalf("nested password was not preserved: %#v", nested) }
+}
