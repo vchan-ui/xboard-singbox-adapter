@@ -260,37 +260,43 @@ cd /opt/xboard-singbox-adapter
 docker compose up -d --build
 ```
 
-## 7. Web UI 管理界面（v0.5.0）
+## 7. Web UI 管理界面（VPS 域名 + HTTPS）
 
-启动 Adapter 后，浏览器管理界面默认地址为 `http://127.0.0.1:9090`。在 Docker Compose 的 `network_mode: host` 模式下，页面由宿主机网络直接提供。远程管理建议通过 SSH 隧道访问：
+Web UI 由 Adapter 在 VPS 本机提供 HTTP 上游服务，默认只绑定 `127.0.0.1:9090`。公网 HTTPS 由 VPS 上的 Nginx 负责，浏览器只访问域名，例如：
+
+```text
+https://my.cloudaddy.top
+```
+
+**端口分为两层：**
+- 公网入口：Nginx 的 HTTPS 443 端口（标准端口，URL 不显示端口）。
+- 内部上游：Adapter 的 `WEB_ADDR` 端口，例如 `127.0.0.1:9090`。可以自定义，但只在 VPS 本机监听，不会出现在浏览器 URL，也不应开放公网访问。
+
+### 首次配置或更换域名
+
+1. 将管理子域名的 DNS A 记录指向这台 VPS；若配置 AAAA，也必须指向可用的 IPv6 地址。
+2. 为这个子域名签发 HTTPS 证书。默认使用 Certbot 路径 `/etc/letsencrypt/live/域名/fullchain.pem` 和 `privkey.pem`；也可在脚本中填写已有证书的实际路径。
+3. 在 VPS 上运行配置助手：
 
 ```bash
-ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
+cd /opt/xboard-singbox-adapter
+sudo bash deploy/configure-webui.sh
 ```
 
-然后在本地浏览器打开 `http://127.0.0.1:9090`。
+脚本会询问域名、Adapter 本机端口、证书路径和 Web UI 登录账号密码；随后更新 `.env`、生成独立 Nginx 虚拟主机、检查 Nginx 配置、重启 Adapter 并 reload Nginx。它不会修改 Xboard 主站的 Nginx 配置文件。
 
-远程访问有两种安全方式：
+以后更换域名时，先解析新域名到同一台 VPS、为新域名准备证书，再次运行该脚本输入新域名即可。脚本使用独立的 `xboard-adapter-webui.conf`，会替换这份 Web UI 站点配置，不需要修改程序代码或重新编译。
 
-**方式一：Adapter 直接提供 HTTPS（自定义端口）**
+### 安全要求
 
-先将管理域名的 DNS A/AAAA 记录指向 VPS，并为该域名签发证书。将证书放入宿主机 `certs/`（Docker）或安装目录的证书目录（原生部署），然后配置：
+- Adapter 必须绑定 loopback；程序会拒绝 `0.0.0.0` 等公网监听地址。
+- 通过域名公开访问时必须设置强 `WEB_USERNAME` / `WEB_PASSWORD`。
+- 公网只开放 Nginx 的 80/443（80 用于跳转 HTTPS 或证书验证）；Adapter 内部端口和 Stats API 不得对公网开放。
+- 管理域名应使用独立子域名，例如 `my.cloudaddy.top`，不要与 Xboard 主站使用同一个主机名。
+- 如果 VPS 的 80 端口受端口转发限制，证书申请需要使用可用的 DNS-01 验证或你现有的证书签发方式；配置助手不会擅自更改云厂商端口映射。
+- Windows 本机运行仍可使用 loopback HTTP；本配置助手面向 Linux VPS + Nginx + systemd 部署。
 
-```dotenv
-WEB_ADDR=0.0.0.0:18443
-WEB_USERNAME=admin
-WEB_PASSWORD=替换为足够长的随机密码
-WEB_TLS_CERT_FILE=/etc/xboard/certs/web-fullchain.pem
-WEB_TLS_KEY_FILE=/etc/xboard/certs/web-privkey.pem
-```
-
-浏览器访问 `https://管理域名:18443`。端口可自定义；域名由 DNS 指向 VPS，证书必须匹配该域名。防火墙只开放需要的管理端口，并限制来源 IP。
-
-**方式二：使用现有 Nginx / Caddy 反向代理**
-
-Adapter 继续绑定 `127.0.0.1:9090`（不配置 `WEB_TLS_*`），由反向代理在自定义域名和 HTTPS 端口上终止 TLS，再代理到本机 9090。不要把后端 HTTP 端口暴露到公网。
-
-非本机监听若未同时配置 Basic Auth 和 HTTPS 证书，Adapter 会拒绝启动。Web UI 页面和状态 API 不显示内部监听 IP/端口；`WEB_ADDR` 仅用于服务端绑定。Web UI 日志也不会输出绑定地址。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP 同步、设备准入和用户级双向限速已在开发分支接入，但尚未完成真实面板及多节点验收。
+页面、状态 API 和日志不会展示 Adapter 内部 Web UI 监听地址。Web UI 提供 Adapter / sing-box 状态、节点信息、系统资源、流量趋势、最近日志和服务控制；它不替代 Cedar/Xboard 面板。
 
 ## 8. 更新、重启与卸载
 
