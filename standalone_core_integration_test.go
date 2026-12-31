@@ -467,14 +467,17 @@ func TestStandaloneCoreAutomaticRecovery(t *testing.T) {
 
 	t.Run("manual stop is respected", func(t *testing.T) {
 		adapter, statsAddr := newAdapter(t, true)
+		defer func() { _ = adapter.stopManagedSingBox() }()
 		if _, err := adapter.applyStandaloneConfig(); err != nil { t.Fatalf("initial apply: %v", err) }
 		waitStandaloneStatsService(t, statsAddr)
-		adapter.mu.Lock()
-		adapter.manualStopped = true
-		adapter.mu.Unlock()
-		if err := adapter.stopManagedSingBox(); err != nil { t.Fatalf("manual Core stop: %v", err) }
+		mux := http.NewServeMux()
+		registerLocalAPI(mux, adapter)
+		request := httptest.NewRequest(http.MethodPost, "/api/local/core/stop", bytes.NewBufferString(`{"confirm":true}`))
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK { t.Fatalf("manual stop API returned HTTP %d: %s", response.Code, response.Body.String()) }
 		if err := adapter.ensureStandaloneCoreRunning(time.Now().UTC()); err != nil { t.Fatalf("recovery check after manual stop: %v", err) }
-		if adapter.isSingBoxRunning() { _ = adapter.stopManagedSingBox(); t.Fatal("automatic recovery restarted a manually stopped Core") }
+		if adapter.isSingBoxRunning() { t.Fatal("automatic recovery restarted a manually stopped Core") }
 	})
 
 	t.Run("disabled node is not restarted", func(t *testing.T) {
