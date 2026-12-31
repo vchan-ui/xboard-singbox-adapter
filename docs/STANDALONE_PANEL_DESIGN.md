@@ -88,6 +88,23 @@ Initial API handlers are implemented in `local_api.go`:
 
 Integration tests are in `local_api_test.go`. Config apply remains deliberately disabled: this stage stores and validates definitions only. It does not generate or activate sing-box configuration.
 
-## Current known gap
+### Stage 3 — initial standalone management UI and hardening
 
-The dashboard still has no node/user CRUD forms. The API stage must pass CI and code review before frontend integration. Configuration generation, sing-box lifecycle control, usage enforcement, and live policy remain unimplemented.
+Implemented:
+- Standalone-only navigation and node/user management views in `web/index.html`; Xboard mode hides the standalone controls.
+- Node form reads and saves local node definitions through the local API. It clearly states that saving does not generate or apply a sing-box config.
+- User list/create/edit/delete and credential rotation are connected to local API routes.
+- User editing uses a structured dialog with expiry, quota, speed and device-limit fields.
+- One-time credential reveal can be copied or dismissed and replaces any earlier reveal.
+- Xboard-only sync/start/stop/restart controls are hidden in standalone mode.
+- Local store mutations now run under one lock via `LocalStore.Update`, preventing concurrent user creation from allocating duplicate IDs or losing updates.
+- API updates support clearing expiry with JSON null and preserve write-only TLS/transport secrets; redaction and restoration include nested arrays.
+- Added integration coverage for concurrent user creation, update/delete, expiry clearing, and secret redaction/round-trip.
+
+## Current known gaps
+
+- Node save persists definitions only. It does not generate, validate, install, or apply sing-box configuration.
+- `implemented_protocols` and `implemented_transports` remain empty until actual generation and Core validation exist.
+- User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
+- No successful CI result has yet been confirmed for the latest commit. A queued workflow is not a pass.
+- The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
