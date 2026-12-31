@@ -60,6 +60,8 @@ type LocalStoreData struct {
 	NextUserID    int64             `json:"next_user_id"`
 	Node          *LocalNodeConfig  `json:"node,omitempty"`
 	Users         []LocalUser       `json:"users"`
+	StatsLast     map[string]Counters `json:"stats_last,omitempty"`
+	UsageUpdatedAt time.Time `json:"usage_updated_at,omitempty"`
 }
 
 type LocalStore struct {
@@ -247,9 +249,6 @@ func validateLocalStoreData(data LocalStoreData) error {
 		}
 		if user.QuotaBytes < 0 || user.UploadBytes < 0 || user.DownloadBytes < 0 || user.SpeedLimit < 0 || user.DeviceLimit < 0 {
 			return fmt.Errorf("local user %d has a negative limit or counter", user.ID)
-		}
-		if user.QuotaBytes > 0 && user.UploadBytes+user.DownloadBytes > user.QuotaBytes {
-			return fmt.Errorf("local user %d usage exceeds quota", user.ID)
 		}
 	}
 	if data.Node != nil {
