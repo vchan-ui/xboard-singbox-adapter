@@ -24,6 +24,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			"model_protocols": []string{"vless", "trojan", "hysteria2", "shadowsocks", "vmess", "tuic", "anytls", "socks"},
 			"implemented_protocols": []string{"vless", "vmess", "trojan", "socks"},
 			"implemented_transports": []string{"tcp", "ws", "grpc", "httpupgrade"},
+			"implemented_combinations": map[string][]string{"vless": {"tcp", "ws", "grpc", "httpupgrade"}, "vmess": {"tcp", "ws", "grpc", "httpupgrade"}, "trojan": {"tcp", "ws", "grpc", "httpupgrade"}, "socks": {"tcp"}},
 			"config_generation": true,
 			"config_preview": true,
 			"config_apply": false,
