@@ -420,3 +420,66 @@ func assertStandaloneConfigListenPort(t *testing.T, path string, want int) {
 		t.Fatalf("config %s listen port = %#v, want %d", path, config.Inbounds, want)
 	}
 }
+
+
+// TestStandaloneCoreAutomaticRecovery exercises an unexpected real Core
+// process exit and verifies that explicit manual stops and disabled nodes are
+// never undone by the background recovery mechanism.
+func TestStandaloneCoreAutomaticRecovery(t *testing.T) {
+	binary := os.Getenv("SINGBOX_BIN")
+	if binary == "" { t.Skip("SINGBOX_BIN is not set; CI runs this against the pinned Core binary") }
+	if _, err := os.Stat(binary); err != nil { t.Fatalf("SINGBOX_BIN unavailable: %v", err) }
+
+	newAdapter := func(t *testing.T, nodeEnabled bool) (*Adapter, string) {
+		t.Helper()
+		listenPort := reserveStandaloneTCPPort(t)
+		statsAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(reserveStandaloneTCPPort(t)))
+		store, err := openLocalStore(filepath.Join(t.TempDir(), "recovery-store.json"))
+		if err != nil { t.Fatal(err) }
+		if err := store.Update(func(data *LocalStoreData) error {
+			data.Node = &LocalNodeConfig{ID:"recovery-node", Name:"Recovery test", Enabled:nodeEnabled, Protocol:"vless", Listen:"127.0.0.1", ListenPort:listenPort, Transport:"tcp", TLSMode:"none"}
+			data.Users = []LocalUser{{ID:1, Name:"recovery-user", UUID:"123e4567-e89b-42d3-a456-426614174000", Enabled:true}}
+			data.NextUserID = 2
+			return nil
+		}); err != nil { t.Fatal(err) }
+		configPath := filepath.Join(t.TempDir(), "active.json")
+		a := &Adapter{cfg:Settings{SingBoxBin:binary, ConfigPath:configPath, StatsAddr:statsAddr}, localStore:store}
+		return a, statsAddr
+	}
+
+	t.Run("unexpected process exit is recovered", func(t *testing.T) {
+		adapter, statsAddr := newAdapter(t, true)
+		defer func() { _ = adapter.stopManagedSingBox() }()
+		if _, err := adapter.applyStandaloneConfig(); err != nil { t.Fatalf("initial apply: %v", err) }
+		waitStandaloneStatsService(t, statsAddr)
+		adapter.mu.Lock()
+		child := adapter.child
+		adapter.mu.Unlock()
+		if child == nil || child.Process == nil { t.Fatal("managed Core process missing before forced exit") }
+		if err := child.Process.Kill(); err != nil { t.Fatalf("kill managed Core to simulate crash: %v", err) }
+		deadline := time.Now().Add(5*time.Second)
+		for adapter.isSingBoxRunning() && time.Now().Before(deadline) { time.Sleep(25*time.Millisecond) }
+		if adapter.isSingBoxRunning() { t.Fatal("managed Core did not exit after forced termination") }
+		if err := adapter.ensureStandaloneCoreRunning(time.Now().UTC()); err != nil { t.Fatalf("automatic recovery: %v", err) }
+		if !adapter.isSingBoxRunning() { t.Fatal("automatic recovery did not start a new Core process") }
+		waitStandaloneStatsService(t, statsAddr)
+	})
+
+	t.Run("manual stop is respected", func(t *testing.T) {
+		adapter, statsAddr := newAdapter(t, true)
+		if _, err := adapter.applyStandaloneConfig(); err != nil { t.Fatalf("initial apply: %v", err) }
+		waitStandaloneStatsService(t, statsAddr)
+		adapter.mu.Lock()
+		adapter.manualStopped = true
+		adapter.mu.Unlock()
+		if err := adapter.stopManagedSingBox(); err != nil { t.Fatalf("manual Core stop: %v", err) }
+		if err := adapter.ensureStandaloneCoreRunning(time.Now().UTC()); err != nil { t.Fatalf("recovery check after manual stop: %v", err) }
+		if adapter.isSingBoxRunning() { _ = adapter.stopManagedSingBox(); t.Fatal("automatic recovery restarted a manually stopped Core") }
+	})
+
+	t.Run("disabled node is not restarted", func(t *testing.T) {
+		adapter, _ := newAdapter(t, false)
+		if err := adapter.ensureStandaloneCoreRunning(time.Now().UTC()); err != nil { t.Fatalf("recovery check for disabled node: %v", err) }
+		if adapter.isSingBoxRunning() { _ = adapter.stopManagedSingBox(); t.Fatal("automatic recovery started Core for a disabled node") }
+	})
+}
