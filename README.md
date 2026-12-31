@@ -175,7 +175,7 @@ Invoke-WebRequest "https://raw.githubusercontent.com/vchan-ui/xboard-singbox-ada
 安装后在该目录使用：
 - 启动：`start.bat`
 - 停止：`stop.bat`
-- 管理界面：`http://127.0.0.1:9090`
+- 管理界面默认仅本机访问：`http://127.0.0.1:9090`（远程请配置 HTTPS 域名与端口）
 
 固定安装 v0.5.0 时，将上面脚本 URL 中的 `/main/` 改为 `/v0.5.0/`。
 
@@ -231,7 +231,7 @@ Web UI 默认只监听本机 `127.0.0.1:9090`。推荐使用 SSH 隧道，不要
 ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
 ```
 
-然后在本地浏览器打开 `http://127.0.0.1:9090`。更多细节见 [Windows / Linux 安装指南](docs/INSTALL.md)。
+然后在本地浏览器打开 `http://127.0.0.1:9090`。此方式仅用于本机/SSH 隧道访问。更多细节见 [Windows / Linux 安装指南](docs/INSTALL.md)。
 
 ## 6. 环境变量
 
@@ -251,8 +251,11 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
 | `WEB_ADDR` | Web UI 监听地址，默认 `127.0.0.1:9090` |
 | `WEB_USERNAME` | Web UI Basic Auth 用户名；远程监听时必填 |
 | `WEB_PASSWORD` | Web UI Basic Auth 密码；远程监听时必填，建议使用长随机密码 |
-| `TLS_CERT_FILE` | 容器内 TLS 证书路径 |
-| `TLS_KEY_FILE` | 容器内 TLS 私钥路径 |
+| `TLS_CERT_FILE` | 节点协议使用的 TLS 证书路径 |
+| `TLS_KEY_FILE` | 节点协议使用的 TLS 私钥路径 |
+| `WEB_ADDR` | Web UI 本地监听 IP:端口，默认 `127.0.0.1:9090`；不是公网域名 |
+| `WEB_USERNAME` / `WEB_PASSWORD` | Web UI Basic Auth；非本机监听时必填 |
+| `WEB_TLS_CERT_FILE` / `WEB_TLS_KEY_FILE` | Web UI HTTPS 证书与私钥，必须同时配置；非本机监听时强制要求 HTTPS |
 
 修改 `.env` 后重建：
 
@@ -271,15 +274,27 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
 
 然后在本地浏览器打开 `http://127.0.0.1:9090`。
 
-如确需监听远程网卡，必须设置用户名和强密码，例如：
+远程访问有两种安全方式：
+
+**方式一：Adapter 直接提供 HTTPS（自定义端口）**
+
+先将管理域名的 DNS A/AAAA 记录指向 VPS，并为该域名签发证书。将证书放入宿主机 `certs/`（Docker）或安装目录的证书目录（原生部署），然后配置：
 
 ```dotenv
-WEB_ADDR=0.0.0.0:9090
+WEB_ADDR=0.0.0.0:18443
 WEB_USERNAME=admin
-WEB_PASSWORD=请替换为足够长的随机密码
+WEB_PASSWORD=替换为足够长的随机密码
+WEB_TLS_CERT_FILE=/etc/xboard/certs/web-fullchain.pem
+WEB_TLS_KEY_FILE=/etc/xboard/certs/web-privkey.pem
 ```
 
-同时应使用防火墙限制来源 IP，并优先通过 HTTPS 反向代理访问。不要将未加密的管理端口直接暴露到公网。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP 同步、设备准入和用户级双向限速已在开发分支接入，但尚未完成真实面板及多节点验收。
+浏览器访问 `https://管理域名:18443`。端口可自定义；域名由 DNS 指向 VPS，证书必须匹配该域名。防火墙只开放需要的管理端口，并限制来源 IP。
+
+**方式二：使用现有 Nginx / Caddy 反向代理**
+
+Adapter 继续绑定 `127.0.0.1:9090`（不配置 `WEB_TLS_*`），由反向代理在自定义域名和 HTTPS 端口上终止 TLS，再代理到本机 9090。不要把后端 HTTP 端口暴露到公网。
+
+非本机监听若未同时配置 Basic Auth 和 HTTPS 证书，Adapter 会拒绝启动。Web UI 页面和状态 API 不显示内部监听 IP/端口；`WEB_ADDR` 仅用于服务端绑定。Web UI 日志也不会输出绑定地址。Web UI 当前提供 Adapter / sing-box 状态、节点信息、CPU / 内存 / Swap / 磁盘使用率、最近一次成功状态上报时间、流量趋势、最近日志、手动配置同步及 sing-box 启停 / 重启。资源指标由 gopsutil 在 Windows / Linux 采集，并按面板 `push_interval`（最低 60 秒）向 UniProxy `/status` 上报。若采集或上报失败，页面会显示错误和最近成功上报时间，不会用虚构的 0 值代替。该界面不替代 Xboard 面板；在线 IP 同步、设备准入和用户级双向限速已在开发分支接入，但尚未完成真实面板及多节点验收。
 
 ## 8. 更新、重启与卸载
 
