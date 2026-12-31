@@ -52,6 +52,10 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			node.TLSMode = strings.ToLower(strings.TrimSpace(node.TLSMode))
 			if node.Listen == "" { node.Listen = "::" }
 			node.UpdatedAt = now
+			if old.Node != nil {
+				node.TLSSettings = restoreLocalSettings(node.TLSSettings, old.Node.TLSSettings)
+				node.TransportSettings = restoreLocalSettings(node.TransportSettings, old.Node.TransportSettings)
+			}
 			old.Node = &node
 			if err := a.localStore.Replace(old); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
 			node.TLSSettings = redactLocalSettings(node.TLSSettings)
@@ -153,6 +157,26 @@ func redactLocalSettings(in map[string]any) map[string]any {
 		lower:=strings.ToLower(k)
 		if strings.Contains(lower,"password") || strings.Contains(lower,"private") || strings.Contains(lower,"secret") || strings.Contains(lower,"uuid") || strings.Contains(lower,"key") { out[k]="[write-only]"; continue }
 		if nested,ok:=v.(map[string]any); ok { out[k]=redactLocalSettings(nested) } else { out[k]=v }
+	}
+	return out
+}
+
+ 
+// restoreLocalSettings makes redacted write-only values round-trip safely through
+// the management UI. A literal "[write-only]" keeps the previous stored secret.
+func restoreLocalSettings(input, previous map[string]any) map[string]any {
+	if input == nil { return nil }
+	out := make(map[string]any, len(input))
+	for key, value := range input {
+		if marker, ok := value.(string); ok && marker == "[write-only]" {
+			if old, exists := previous[key]; exists { out[key] = old; continue }
+		}
+		if nested, ok := value.(map[string]any); ok {
+			oldNested, _ := previous[key].(map[string]any)
+			out[key] = restoreLocalSettings(nested, oldNested)
+		} else {
+			out[key] = value
+		}
 	}
 	return out
 }
