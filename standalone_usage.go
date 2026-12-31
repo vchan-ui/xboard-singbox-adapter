@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ func (a *Adapter) applyStandalonePolicyConfig() error {
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
 	if a.cfg.XboardEnabled { return errors.New("standalone policy apply is disabled in Xboard mode") }
-	if !filepathIsAbs(a.cfg.ConfigPath) { return errors.New("SINGBOX_CONFIG_PATH must be an absolute path") }
+	if !filepath.IsAbs(a.cfg.ConfigPath) { return errors.New("SINGBOX_CONFIG_PATH must be an absolute path") }
 	raw, err := GenerateStandaloneConfig(a.localStore.Snapshot(), a.cfg.StatsAddr)
 	if err != nil { return err }
 	if err := CheckStandaloneConfig(nil, a.cfg.SingBoxBin, raw); err != nil { return err }
@@ -170,4 +171,3 @@ func localUsagePayload(data LocalStoreData) map[string]any {
 	return map[string]any{"users":users, "updated_at":data.UsageUpdatedAt, "core_running":false}
 }
 
-func localUserUsageID(user LocalUser) string { return strconv.FormatInt(user.ID, 10) }
