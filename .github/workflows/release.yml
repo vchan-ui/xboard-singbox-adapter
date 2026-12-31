@@ -75,9 +75,11 @@ jobs:
           env -u GOOS -u GOARCH go test -tags with_v2ray_api ./common/trafficcontrol ./experimental/v2rayapi
           go build -tags with_v2ray_api -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
 
-      - name: Validate Linux installer shell syntax
+      - name: Validate Linux deployment scripts
         if: matrix.goos == 'linux'
-        run: bash -n install-linux.sh
+        run: |
+          bash -n install-linux.sh
+          bash -n deploy/configure-webui.sh
 
       - name: Add configuration examples and package
         run: |
@@ -85,10 +87,15 @@ jobs:
           mkdir -p dist/${{ matrix.target }}/docs
           cp docs/INSTALL.md docs/TESTING.md dist/${{ matrix.target }}/docs/
           if [ "${{ matrix.goos }}" = "windows" ]; then cp install-windows.ps1 dist/${{ matrix.target }}/; fi
-          if [ "${{ matrix.goos }}" = "linux" ]; then cp install-linux.sh dist/${{ matrix.target }}/; chmod +x dist/${{ matrix.target }}/install-linux.sh; fi
+          if [ "${{ matrix.goos }}" = "linux" ]; then
+            cp install-linux.sh dist/${{ matrix.target }}/
+            mkdir -p dist/${{ matrix.target }}/deploy
+            cp deploy/configure-webui.sh dist/${{ matrix.target }}/deploy/
+            chmod +x dist/${{ matrix.target }}/install-linux.sh dist/${{ matrix.target }}/deploy/configure-webui.sh
+          fi
           if [ "${{ matrix.archive }}" = "tar.gz" ]; then
             tar -czf dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz -C dist/${{ matrix.target }} .
-            python3 -c 'import tarfile,sys; names=tarfile.open(sys.argv[1]).getnames(); required=["xboard-adapter","sing-box",".env.example","docs/INSTALL.md","docs/TESTING.md","install-linux.sh"]; missing=[x for x in required if not any(n == x or n.endswith("/"+x) for n in names)]; assert not missing, f"archive missing: {missing}"' "dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz"
+            python3 -c 'import tarfile,sys; names=tarfile.open(sys.argv[1]).getnames(); required=["xboard-adapter","sing-box",".env.example","docs/INSTALL.md","docs/TESTING.md","install-linux.sh","deploy/configure-webui.sh"]; missing=[x for x in required if not any(n == x or n.endswith("/"+x) for n in names)]; assert not missing, f"archive missing: {missing}"' "dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz"
           else
             cd dist/${{ matrix.target }}
             zip -q -r "../xboard-singbox-adapter-${{ matrix.target }}.zip" .
@@ -180,7 +187,7 @@ jobs:
               status = json.load(f)
           assert status["node_id"] == "1", status
           assert status["node_type"] == "vless", status
-          assert status["web_addr"] == "127.0.0.1:19090", status
+          assert "web_addr" not in status, status
           assert status["stats_addr"] == "127.0.0.1:10085", status
           PY
           docker compose exec -T xboard-singbox-adapter sh -ec '
