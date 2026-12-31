@@ -128,7 +128,7 @@ Current boundary:
 - Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
 - Earlier generator CI runs exposed and fixed a missing model field, a duplicate test fixture name, a preview credential leak in the stats user list, and a missing uTLS build tag for Reality. The final pinned-Core matrix passes.
 
-### Stage 4.3 — transactional config apply and rollback (implementation in progress)
+### Stage 4.3 — transactional config apply and rollback (implemented; CI verified)
 
 Implemented in `standalone_apply.go`:
 - Explicitly confirmed `POST /api/local/config/apply` regenerates the saved standalone config and runs the pinned/configured Core `check` before touching the active config.
@@ -139,15 +139,15 @@ Implemented in `standalone_apply.go`:
 - Transaction tests cover successful backup/install, failed apply recovery, first-install failure cleanup, rollback swapping, failed rollback recovery, and missing confirmation.
 
 Current boundary:
-- Full CI, including pinned-Core tests, Windows/Linux builds and Docker Compose smoke, must pass before this stage is considered complete.
+- GitHub Actions run #413 passed: Go tests, pinned-Core validation, Linux amd64/arm64 builds, Windows amd64 build, Windows installer validation, and Docker Compose build/runtime smoke. Release was skipped as intended.
 - The lifecycle controller manages only a child process started by this adapter. It does not control an external systemd-managed sing-box process. A port conflict or immediate Core exit causes the config transaction to roll back.
 - A successful CI transaction test does not prove actual VPS service recovery or client connectivity. VPS acceptance remains a later stage.
 - The backup is a single previous-version rollback point; each successful apply replaces it with the config that was active immediately beforehand.
 
 ## Current known gaps
 
-- Node save persists definitions; config generation, redacted preview and pinned-Core validation are implemented. Config installation, application, rollback and managed-process lifecycle controls are in Stage 4.3 validation.
+- Node save persists definitions; config generation, redacted preview, pinned-Core validation, transactional apply/rollback and adapter-managed Core process start/restart are implemented.
 - `implemented_protocols` and `implemented_transports` report only generator-supported combinations, and each advertised protocol/transport combination passes the pinned-Core validation matrix.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
-- Latest validation commit `5b5477a81c8bfaad29bb0ed35ba6657f0e0e5141` passed GitHub Actions run [#396](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52924600710): pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
+- Latest full validation commit `783a1c46b403887f0c0df2d9bd445df20a61b13d` passed GitHub Actions run [#413](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52925971860): Go tests, pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
