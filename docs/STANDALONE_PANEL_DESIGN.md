@@ -72,6 +72,22 @@ Every route must return a clear `409` in Xboard mode. No placeholder success res
 - Config apply must fail closed on validation errors and preserve the last known-good config.
 - CI success is not equivalent to real protocol interoperability. Real client connection and traffic accounting are required before calling the panel production-ready.
 
+## Implementation progress
+
+### Stage 1 — local storage and models
+Implemented in `local_store.go` with schema versioning, atomic writes, restrictive file permissions, and validation tests.
+
+### Stage 2 — standalone local API
+Initial API handlers are implemented in `local_api.go`:
+- capabilities metadata distinguishes modeled protocols from protocols actually implemented for config generation;
+- local node configuration GET/PUT;
+- local user list/create/update/delete;
+- one-time credential return on create and explicit credential rotation;
+- local APIs return 409 in Xboard mode;
+- mutating requests pass through the Web UI authentication middleware and Origin validation.
+
+Integration tests are in `local_api_test.go`. Config apply remains deliberately disabled: this stage stores and validates definitions only. It does not generate or activate sing-box configuration.
+
 ## Current known gap
 
-The current dashboard buttons call only the existing status/sync/start/stop/restart endpoints. The standalone backend intentionally returns conflicts for Xboard-only actions, and there are no local node/user CRUD routes or editable forms. This is why the current page behaves like a status display rather than an independent management panel.
+The dashboard still has no node/user CRUD forms. The API stage must pass CI and code review before frontend integration. Configuration generation, sing-box lifecycle control, usage enforcement, and live policy remain unimplemented.
