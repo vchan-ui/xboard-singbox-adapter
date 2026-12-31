@@ -22,8 +22,10 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		writeJSON(w, map[string]any{
 			"mode": "standalone",
 			"model_protocols": []string{"vless", "trojan", "hysteria2", "shadowsocks", "vmess", "tuic", "anytls", "socks"},
-			"implemented_protocols": []string{},
-			"implemented_transports": []string{},
+			"implemented_protocols": []string{"vless", "vmess", "trojan", "socks"},
+			"implemented_transports": []string{"tcp", "ws", "grpc", "httpupgrade"},
+			"config_generation": true,
+			"config_preview": true,
 			"config_apply": false,
 		})
 	})
@@ -68,6 +70,17 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			writeJSON(w, map[string]any{"ok": true, "node": responseNode})
 		default: methodNotAllowed(w)
 		}
+	})
+	mux.HandleFunc("/api/local/config/preview", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		if r.Method != http.MethodGet { methodNotAllowed(w); return }
+		data := a.localStore.Snapshot()
+		raw, err := GenerateStandaloneConfig(data, a.cfg.StatsAddr)
+		if err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+		var preview map[string]any
+		if err := json.Unmarshal(raw, &preview); err != nil { localAPIError(w, http.StatusInternalServerError, err); return }
+		redactGeneratedConfig(preview)
+		writeJSON(w, map[string]any{"config": preview, "applied": false})
 	})
 	mux.HandleFunc("/api/local/users", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
@@ -247,4 +260,23 @@ func restoreLocalSettingsList(input, previous []any) []any {
 		}
 	}
 	return out
+}
+
+func redactGeneratedConfig(config map[string]any) {
+	inbounds, _ := config["inbounds"].([]any)
+	for _, rawInbound := range inbounds {
+		inbound, _ := rawInbound.(map[string]any)
+		users, _ := inbound["users"].([]any)
+		for _, rawUser := range users {
+			user, _ := rawUser.(map[string]any)
+			for _, key := range []string{"name", "uuid", "password", "username"} {
+				if _, exists := user[key]; exists { user[key] = "[write-only]" }
+			}
+		}
+		if tls, ok := inbound["tls"].(map[string]any); ok {
+			if reality, ok := tls["reality"].(map[string]any); ok {
+				if _, exists := reality["private_key"]; exists { reality["private_key"] = "[write-only]" }
+			}
+		}
+	}
 }
