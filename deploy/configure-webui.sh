@@ -66,8 +66,7 @@ server {
     return 301 https://\$host\$request_uri;
 }
 server {
-    listen 443 ssl;
-    http2 on;
+    listen 443 ssl http2;
     server_name $DOMAIN;
     ssl_certificate $CERT_FILE;
     ssl_certificate_key $KEY_FILE;
@@ -139,7 +138,7 @@ nginx -t
 DEPLOY_MODE="systemd"
 if [[ -f "$COMPOSE_FILE" ]] && command -v docker >/dev/null 2>&1 && docker compose -f "$COMPOSE_FILE" ps -q xboard-singbox-adapter 2>/dev/null | grep -q .; then
   DEPLOY_MODE="compose"
-  docker compose -f "$COMPOSE_FILE" restart xboard-singbox-adapter
+  docker compose -f "$COMPOSE_FILE" up -d --force-recreate xboard-singbox-adapter
 elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files "$SERVICE.service" --no-legend 2>/dev/null | grep -q "$SERVICE.service"; then
   systemctl restart "$SERVICE"
 else
