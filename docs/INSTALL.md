@@ -112,12 +112,12 @@ Web UI 默认只监听 `127.0.0.1:9090`。公网访问由 VPS 上的 Nginx 负�
 sudo bash deploy/configure-webui.sh
 ```
 
-脚本会询问域名、Adapter 本机端口、证书路径、Web UI 用户名及强密码，然后更新 `.env`、生成独立 Nginx 虚拟主机、检查 `nginx -t`、重启 Adapter 并 reload Nginx。Adapter 本机端口可以自定义，但只绑定 loopback，不会显示在浏览器地址栏，也不能开放公网。
+脚本会先验证证书域名和证书/私钥是否匹配，再询问域名、Adapter 本机端口、证书路径、Web UI 用户名及强密码，然后更新 `.env`、生成独立 Nginx 虚拟主机并检查 `nginx -t`。它会自动识别正在运行的 Docker Compose 服务并执行 `up -d --force-recreate` 以应用新的 `env_file`，或在原生安装下重启 systemd 服务，最后检查本机健康接口并 reload Nginx。Adapter 本机端口可以自定义，但只绑定 loopback，不会显示在浏览器地址栏，也不能开放公网。
 
 更换域名时，先将新域名解析到这台 VPS 并准备好匹配的新证书，再次运行脚本输入新域名即可。脚本更新的是专用 `xboard-adapter-webui.conf`，不需要重新编译 Adapter，也不会主动覆盖 Xboard 主站配置。
 
 配置助手会优先识别 aaPanel 的 `/www/server/panel/vhost/nginx/` 站点目录；普通 Debian/Ubuntu Nginx 则使用 `sites-available` 或 `conf.d`。
 
-脚本不会自动修改 DNS、申请或续期证书、开放云安全组或系统防火墙。若 VPS 的公网 80 端口不可用（例如存在端口转发），请使用 DNS-01 或现有证书签发方式。公网只开放 Nginx 所需端口，禁止开放 Adapter 上游端口和 Stats API。
+脚本不会自动修改 DNS、首次申请证书、开放云安全组或系统防火墙。若使用 Certbot，脚本会安装 deploy hook：每次 Certbot 成功续期后先执行 `nginx -t`，再 reload Nginx，使新证书生效；证书续期仍由 Certbot 自身的 timer/cron 负责。脚本会覆盖自己的专用 Nginx 配置文件，不修改其他站点。若 VPS 的公网 80 端口不可用（例如存在端口转发），请使用 DNS-01 或现有证书签发方式。公网只开放 Nginx 所需端口，禁止开放 Adapter 上游端口和 Stats API。域名切换时重新运行脚本并提供新域名的有效证书；脚本会替换旧 `WEB_ADDR`/认证配置而非重复追加，并将专用 Nginx `server_name` 更新为新域名。
 
 Docker Compose 部署也可使用相同架构：保持 `WEB_ADDR=127.0.0.1:9090`，由宿主机 Nginx 反向代理到该本机端口；TLS 证书由宿主机 Nginx 使用，不需要挂载到 Adapter 容器。
