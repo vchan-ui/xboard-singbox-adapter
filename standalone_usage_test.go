@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"unicode/utf8"
 	"path/filepath"
 	"testing"
 	"time"
@@ -148,4 +150,29 @@ func TestRecordStandalonePolicySyncPersistsErrorAndRecovery(t *testing.T) {
 	recovered := store.Snapshot()
 	if recovered.PolicySyncError != "" { t.Fatalf("successful sync did not clear error: %q", recovered.PolicySyncError) }
 	if !recovered.PolicySyncUpdatedAt.Equal(firstSuccess.Add(2*time.Minute)) { t.Fatalf("recovery timestamp = %s", recovered.PolicySyncUpdatedAt) }
+}
+
+
+func TestStandalonePendingPolicyWithDisabledNodeStopsManagedCoreAndClearsPending(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "disabled-node.json"))
+	if err != nil { t.Fatal(err) }
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Node = &LocalNodeConfig{ID:"disabled", Enabled:false}
+		data.PolicyApplyPending = true
+		return nil
+	}); err != nil { t.Fatal(err) }
+	a := &Adapter{cfg:Settings{XboardEnabled:false}, localStore:store}
+	if err := a.syncStandalonePolicies(t.Context()); err != nil { t.Fatal(err) }
+	got := store.Snapshot()
+	if got.PolicyApplyPending { t.Fatal("pending marker was not cleared after disabled-node handling") }
+	if a.isSingBoxRunning() { t.Fatal("adapter-managed Core unexpectedly running") }
+}
+
+func TestRecordStandalonePolicySyncTruncatesAtUTF8Boundary(t *testing.T) {
+	store := standaloneUsageStore(t, LocalUser{ID:1, Name:"utf8", UUID:"77777777-7777-4777-8777-777777777777", Enabled:true})
+	a := &Adapter{localStore:store}
+	message := strings.Repeat("界", 400)
+	if err := a.recordStandalonePolicySync(errors.New(message), time.Now().UTC()); err != nil { t.Fatal(err) }
+	got := store.Snapshot().PolicySyncError
+	if len(got) > 1024 || !utf8.ValidString(got) { t.Fatalf("stored sync error is not safely truncated: bytes=%d valid=%v", len(got), utf8.ValidString(got)) }
 }
