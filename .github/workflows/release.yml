@@ -80,6 +80,8 @@ jobs:
         run: |
           bash -n install-linux.sh
           bash -n deploy/configure-webui.sh
+          bash -n deploy/test-configure-webui.sh
+          bash deploy/test-configure-webui.sh
 
       - name: Add configuration examples and package
         run: |
