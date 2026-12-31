@@ -95,3 +95,31 @@ func TestStandaloneUsageAPIReportsMaskedUsersAndCapabilities(t *testing.T) {
 		if capabilities[key] != true { t.Errorf("capability %s = %v, want true", key, capabilities[key]) }
 	}
 }
+
+func TestStandaloneDeviceStateRequestIncludesCurrentIPsAndLimits(t *testing.T) {
+	users := []User{
+		{ID: 7, UUID: "44444444-4444-4444-8444-444444444444", DeviceLimit: 3},
+		{ID: 8, UUID: "55555555-5555-4555-8555-555555555555", DeviceLimit: 1},
+	}
+	online := map[string][]string{"7": {"192.0.2.10", "2001:db8::10"}, "8": {}}
+	request := buildStandaloneDeviceStateRequest(users, online)
+	got := make(map[string]int64, len(request.Stat))
+	for _, stat := range request.Stat {
+		got[stat.Name] = stat.Value
+	}
+	want := map[string]int64{
+		"limit>>>" + users[0].UUID: 3,
+		"device>>>" + users[0].UUID + ">>>192.0.2.10": 1,
+		"device>>>" + users[0].UUID + ">>>2001:db8::10": 1,
+		"limit>>>" + users[1].UUID: 1,
+		"device>>>" + users[1].UUID + ">>>": 1,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("device state payload = %#v, want %#v", got, want)
+	}
+	for name, value := range want {
+		if got[name] != value {
+			t.Errorf("device state %q = %d, want %d", name, got[name], value)
+		}
+	}
+}
