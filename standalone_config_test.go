@@ -60,7 +60,7 @@ func TestGenerateStandaloneConfigRejectsUnsupportedOrUnsafeCombinations(t *testi
 	}{
 		{"disabled node", func(n *LocalNodeConfig) { n.Enabled = false }, "node is disabled"},
 		{"unsupported modeled protocol", func(n *LocalNodeConfig) { n.Protocol = "hysteria2" }, "not yet implemented"},
-		{"SOCKS websocket", func(n *LocalNodeConfig) { n.Protocol = "socks" }, "SOCKS transport must be TCP"},
+		{"SOCKS websocket", func(n *LocalNodeConfig) { n.Protocol = "socks"; n.TLSMode = "none"; n.TLSSettings = nil }, "SOCKS transport must be TCP"},
 		{"missing TLS paths", func(n *LocalNodeConfig) { n.TLSSettings = map[string]any{"server_name":"edge.example.test"} }, "absolute certificate_path/key_path"},
 		{"Reality over websocket", func(n *LocalNodeConfig) { n.TLSMode = "reality"; n.TLSSettings = map[string]any{"private_key":"secret","server_name":"edge.example.test","handshake_server":"origin.example.test","handshake_port":443} }, "Reality is supported only with VLESS over TCP"},
 	}
