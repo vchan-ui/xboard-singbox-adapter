@@ -36,15 +36,15 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 | 验收项 | 当前状态 |
 |---|---|
-| Windows amd64 构建 | <badge color="success">CI 通过</badge> |
-| Linux amd64 / arm64 构建 | <badge color="success">CI 通过</badge> |
-| Docker Compose 构建与运行冒烟测试 | <badge color="success">CI 通过</badge> |
-| Windows 安装脚本语法校验 | <badge color="success">CI 通过</badge> |
-| Web UI 部署助手模拟集成测试 | <badge color="success">CI 通过</badge> |
-| VPS 实际安装、HTTPS 域名访问 | <badge color="warning">待实测</badge> |
-| 真实 Cedar/Xboard 节点连接及流量入账 | <badge color="warning">待实测</badge> |
-| 多 VPS 设备限制、TCP/UDP/TUN 实测速率 | <badge color="warning">待实测</badge> |
-| 长期运行、断线恢复及生产稳定性 | <badge color="warning">待实测</badge> |
+| Windows amd64 构建 | **CI 通过** |
+| Linux amd64 / arm64 构建 | **CI 通过** |
+| Docker Compose 构建与运行冒烟测试 | **CI 通过** |
+| Windows 安装脚本语法校验 | **CI 通过** |
+| Web UI 部署助手模拟集成测试 | **CI 通过** |
+| VPS 实际安装、HTTPS 域名访问 | **待实测** |
+| 真实 Cedar/Xboard 节点连接及流量入账 | **待实测** |
+| 多 VPS 设备限制、TCP/UDP/TUN 实测速率 | **待实测** |
+| 长期运行、断线恢复及生产稳定性 | **待实测** |
 
 Run #314：[#52886183694](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52886183694)。本次仅记录 CI 自动化验收，不代表发布版本。请勿将 v0.5.0 Release 与当前开发分支功能混为一谈。
 
