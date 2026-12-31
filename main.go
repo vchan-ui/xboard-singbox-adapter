@@ -90,6 +90,7 @@ type TrafficSample struct {
 
 type Adapter struct {
 	cfg            Settings
+	localStore     *LocalStore
 	api            *XClient
 	mu             sync.Mutex
 	users          []User
@@ -209,6 +210,12 @@ func main() {
 		log.Fatal(err)
 	}
 	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
+	if !cfg.XboardEnabled {
+		localPath := env("LOCAL_DATA_PATH", "/var/lib/xboard-adapter/local.json")
+		store, storeErr := openLocalStore(localPath)
+		if storeErr != nil { log.Fatalf("open standalone local store: %v", storeErr) }
+		a.localStore = store
+	}
 	_ = a.loadState()
 	if cfg.XboardEnabled {
 		log.Printf("adapter started in Xboard mode: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
