@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -67,7 +68,14 @@ func TestStandaloneUsageAPIReportsMaskedUsersAndCapabilities(t *testing.T) {
 	store, err := openLocalStore(filepath.Join(t.TempDir(), "api-local.json"))
 	if err != nil { t.Fatal(err) }
 	user := LocalUser{ID:1, Name:"usage-api", UUID:"55555555-5555-4555-8555-555555555555", Enabled:true, UploadBytes:123, DownloadBytes:456}
-	if err := store.Update(func(data *LocalStoreData) error { data.Users = append(data.Users, user); data.NextUserID = 2; return nil }); err != nil { t.Fatal(err) }
+	policyUpdated := time.Date(2026, 12, 31, 1, 2, 3, 0, time.UTC)
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Users = append(data.Users, user)
+		data.NextUserID = 2
+		data.PolicySyncUpdatedAt = policyUpdated
+		data.PolicySyncError = "temporary Core RPC failure"
+		return nil
+	}); err != nil { t.Fatal(err) }
 	a := &Adapter{cfg:Settings{XboardEnabled:false}, localStore:store}
 	mux := http.NewServeMux()
 	registerLocalAPI(mux, a)
@@ -85,6 +93,8 @@ func TestStandaloneUsageAPIReportsMaskedUsersAndCapabilities(t *testing.T) {
 	item := items[0].(map[string]any)
 	masked := item["user"].(map[string]any)
 	if masked["uuid"] != "" { t.Fatalf("credential leaked in usage response: %#v", masked) }
+	if usage["policy_sync_error"] != "temporary Core RPC failure" { t.Fatalf("policy sync error missing from usage API: %#v", usage) }
+	if got, ok := usage["policy_sync_updated_at"].(string); !ok || got == "" { t.Fatalf("policy sync timestamp missing from usage API: %#v", usage) }
 
 	resp, err = http.Get(server.URL+"/api/local/capabilities")
 	if err != nil { t.Fatal(err) }
@@ -122,4 +132,20 @@ func TestStandaloneDeviceStateRequestIncludesCurrentIPsAndLimits(t *testing.T) {
 			t.Errorf("device state %q = %d, want %d", name, got[name], value)
 		}
 	}
+}
+
+func TestRecordStandalonePolicySyncPersistsErrorAndRecovery(t *testing.T) {
+	user := LocalUser{ID:1, Name:"policy-status", UUID:"66666666-6666-4666-8666-666666666666", Enabled:true}
+	store := standaloneUsageStore(t, user)
+	a := &Adapter{localStore:store}
+	firstSuccess := time.Date(2026, 12, 31, 2, 0, 0, 0, time.UTC)
+	if err := a.recordStandalonePolicySync(nil, firstSuccess); err != nil { t.Fatal(err) }
+	if err := a.recordStandalonePolicySync(errors.New("gRPC unavailable"), firstSuccess.Add(time.Minute)); err != nil { t.Fatal(err) }
+	failed := store.Snapshot()
+	if failed.PolicySyncError != "gRPC unavailable" { t.Fatalf("policy sync error = %q", failed.PolicySyncError) }
+	if !failed.PolicySyncUpdatedAt.Equal(firstSuccess) { t.Fatalf("failed attempt advanced last-success timestamp: %s", failed.PolicySyncUpdatedAt) }
+	if err := a.recordStandalonePolicySync(nil, firstSuccess.Add(2*time.Minute)); err != nil { t.Fatal(err) }
+	recovered := store.Snapshot()
+	if recovered.PolicySyncError != "" { t.Fatalf("successful sync did not clear error: %q", recovered.PolicySyncError) }
+	if !recovered.PolicySyncUpdatedAt.Equal(firstSuccess.Add(2*time.Minute)) { t.Fatalf("recovery timestamp = %s", recovered.PolicySyncUpdatedAt) }
 }
