@@ -248,9 +248,6 @@ ssh -L 9090:127.0.0.1:9090 user@YOUR_VPS
 | `SINGBOX_CONFIG_PATH` | sing-box 配置文件路径 |
 | `SINGBOX_STATS_ADDR` | V2Ray Stats API 地址，默认 `127.0.0.1:10085` |
 | `STATE_PATH` | 本地流量统计快照路径 |
-| `WEB_ADDR` | Web UI 监听地址，默认 `127.0.0.1:9090` |
-| `WEB_USERNAME` | Web UI Basic Auth 用户名；远程监听时必填 |
-| `WEB_PASSWORD` | Web UI Basic Auth 密码；远程监听时必填，建议使用长随机密码 |
 | `TLS_CERT_FILE` | 节点协议使用的 TLS 证书路径 |
 | `TLS_KEY_FILE` | 节点协议使用的 TLS 私钥路径 |
 | `WEB_ADDR` | Web UI 本地监听 IP:端口，默认 `127.0.0.1:9090`；不是公网域名 |
