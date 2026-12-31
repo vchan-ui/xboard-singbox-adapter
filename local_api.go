@@ -32,6 +32,28 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			"config_rollback": true,
 		})
 	})
+	mux.HandleFunc("/api/local/usage", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		if r.Method != http.MethodGet { methodNotAllowed(w); return }
+		data := a.localStore.Snapshot()
+		localUsers := make([]User, 0, len(data.Users))
+		for _, user := range data.Users {
+			localUsers = append(localUsers, User{ID:user.ID, UUID:user.UUID, SpeedLimit:user.SpeedLimit, DeviceLimit:user.DeviceLimit})
+		}
+		online := map[string][]string{}
+		var onlineErr string
+		if a.isSingBoxRunning() {
+			var err error
+			online, err = queryStandaloneOnlineIPs(r.Context(), a.cfg.StatsAddr, localUsers)
+			if err != nil { onlineErr = err.Error() }
+		}
+		items := make([]map[string]any, 0, len(data.Users))
+		for _, user := range data.Users {
+			id := strconv.FormatInt(user.ID, 10)
+			items = append(items, map[string]any{"user":maskedLocalUser(user), "online_ips":online[id]})
+		}
+		writeJSON(w, map[string]any{"users":items, "updated_at":data.UsageUpdatedAt, "core_running":a.isSingBoxRunning(), "policy_apply_pending":data.PolicyApplyPending, "online_error":onlineErr})
+	})
 	mux.HandleFunc("/api/local/config", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
 		switch r.Method {
