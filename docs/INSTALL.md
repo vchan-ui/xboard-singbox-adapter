@@ -100,13 +100,20 @@ XBOARD_WS_TOKEN=面板后台的server_token
 现有 `install.sh` 仍然保留，继续用于 Docker Compose 部署。Windows 原生脚本和 Linux systemd 脚本是新增路径，不会覆盖现有 Docker 用户配置。
 
 
-## Web UI HTTPS、自定义域名与端口
+## Web UI：VPS HTTPS、自定义域名与隐藏端口
 
-Web UI 默认仅监听 `127.0.0.1:9090`，不在页面或状态 API 中显示内部监听地址。远程访问可选择：
+Web UI 默认只监听 `127.0.0.1:9090`。远程访问推荐由 VPS 上的 Nginx 提供公网 HTTPS，Adapter 继续使用 loopback HTTP 上游。这样公网 URL 不暴露 Adapter 本机端口，也不会把管理服务直接绑定到公网网卡。
 
-1. **Adapter 直接启用 HTTPS**：DNS 将管理域名指向 VPS；证书需匹配该域名。设置 `WEB_ADDR=0.0.0.0:18443`、`WEB_USERNAME`、`WEB_PASSWORD`、`WEB_TLS_CERT_FILE` 和 `WEB_TLS_KEY_FILE`。端口可自定义，浏览器访问 `https://管理域名:18443`。
-2. **Nginx/Caddy 反向代理**：Adapter 保持 `WEB_ADDR=127.0.0.1:9090`，由反向代理配置自定义域名、HTTPS 证书和外部端口，再转发到本机 9090。
+1. 将自定义管理域名（例如 `my.cloudaddy.top`）的 DNS A/AAAA 记录指向当前 VPS。
+2. 确保 VPS 的公网 80、443 端口可达，并为该域名签发 TLS 证书（例如使用 Certbot/Let's Encrypt）。证书和私钥需要在本机可读。
+3. 在项目目录执行：
 
-Docker 部署时，Web UI 证书可放在宿主机 `certs/` 并通过只读挂载使用，例如容器路径 `/etc/xboard/certs/web-fullchain.pem` 与 `/etc/xboard/certs/web-privkey.pem`。原生 Linux / Windows 部署请使用对应安装目录中的证书绝对路径。Web UI 证书变量与节点协议证书变量 `TLS_CERT_FILE` / `TLS_KEY_FILE` 相互独立。
+```bash
+sudo bash deploy/configure-webui.sh
+```
 
-非 loopback 监听必须同时启用 HTTPS 和 Basic Auth；缺少证书或认证信息时会拒绝启动。请将私钥权限限制为仅服务运行用户可读，并通过防火墙限制管理端口来源。
+脚本会交互询问域名、Adapter 本机端口（默认 9090）、证书和私钥路径、Web UI 用户名及强密码，然后写入 Nginx 站点配置、检查 `nginx -t`、重启 Adapter 并 reload Nginx。公网访问使用 `https://my.cloudaddy.top`，标准 443 端口不需要写在地址中；Adapter 本机上游端口仅在 VPS 内部使用，不会显示在浏览器地址栏。若要更换域名，重新运行脚本，输入新域名并提供匹配的新证书即可，脚本会更新自己的 Nginx 站点配置。
+
+脚本不会自动修改 DNS、申请/续期证书、开放云安全组或系统防火墙，也不会覆盖其他 Nginx 站点。请勿将 Adapter 上游端口对公网开放。若 VPS 已有占用 80/443 的 Nginx 配置，需要先规划好现有站点与该管理域名的虚拟主机，避免重复默认站点冲突。
+
+Docker Compose 部署也使用相同架构：保持 `WEB_ADDR=127.0.0.1:9090`，由宿主机 Nginx 反向代理到该本机端口；证书由宿主机 Nginx 使用，不需要挂载到 Adapter 容器。
