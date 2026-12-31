@@ -230,6 +230,7 @@ func main() {
 		log.Fatalf("start Web UI: %v", err)
 	}
 	if !cfg.XboardEnabled {
+		go a.runStandaloneWorker(context.Background())
 		select {}
 	}
 	if err := a.loop(); err != nil {
