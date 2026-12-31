@@ -129,3 +129,53 @@ sudo bash deploy/configure-webui.sh
 脚本不会自动修改 DNS、首次申请证书、开放云安全组或系统防火墙。若使用 Certbot，脚本会安装 deploy hook：每次 Certbot 成功续期后先执行 `nginx -t`，再 reload Nginx，使新证书生效；证书续期仍由 Certbot 自身的 timer/cron 负责。脚本会覆盖自己的专用 Nginx 配置文件，不修改其他站点。若 VPS 的公网 80 端口不可用（例如存在端口转发），请使用 DNS-01 或现有证书签发方式。公网只开放 Nginx 所需端口，禁止开放 Adapter 上游端口和 Stats API。域名切换时重新运行脚本并提供新域名的有效证书；脚本会替换旧 `WEB_ADDR`/认证配置而非重复追加，并将专用 Nginx `server_name` 更新为新域名。
 
 Docker Compose 部署也可使用相同架构：保持 `WEB_ADDR=127.0.0.1:9090`，由宿主机 Nginx 反向代理到该本机端口；TLS 证书由宿主机 Nginx 使用，不需要挂载到 Adapter 容器。
+
+
+## Debian 13：独立 WebUI（暂不连接 Xboard）
+
+当前开发分支支持设置 `XBOARD_ENABLED=false`，以独立模式启动 WebUI。此模式不调用 Xboard UniProxy API，不启动 NodeWorker WebSocket，也不要求面板地址、HTTP server_token、Node ID 或节点类型。它只提供 Adapter WebUI 和系统运行信息；由于没有面板下发的节点/用户配置，不能把它当作已配置完成的代理节点。
+
+独立模式的环境文件至少应包含：
+
+```dotenv
+XBOARD_ENABLED=false
+XBOARD_BASE_URL=
+XBOARD_SERVER_TOKEN=
+XBOARD_NODE_ID=
+XBOARD_NODE_TYPE=
+WEB_ADDR=127.0.0.1:9090
+WEB_USERNAME=
+WEB_PASSWORD=
+SINGBOX_BIN=/opt/xboard-singbox-adapter/sing-box
+SINGBOX_CONFIG_PATH=/opt/xboard-singbox-adapter/config/config.json
+SINGBOX_STATS_ADDR=127.0.0.1:10085
+STATE_PATH=/opt/xboard-singbox-adapter/state/state.json
+```
+
+### 使用 Linux systemd 安装
+
+请先从该开发分支对应的 GitHub Actions 成功构建中下载 `linux-amd64` 或 `linux-arm64` artifact，并将压缩包上传到 Debian 13 VPS。不要使用旧的 v0.5.0 Release 包来测试此开发分支的新独立模式。
+
+解压后，在包含 `xboard-adapter`、`sing-box` 和 `install-linux.sh` 的目录执行：
+
+```bash
+sudo bash install-linux.sh
+```
+
+安装脚本新建环境文件时会默认写入 `XBOARD_ENABLED=false`，不会询问 Xboard 地址或 Token。随后检查：
+
+```bash
+sudo systemctl status xboard-singbox-adapter --no-pager
+sudo journalctl -u xboard-singbox-adapter -n 100 --no-pager
+curl -fsS http://127.0.0.1:9090/api/status
+```
+
+远程访问优先使用 SSH 隧道：
+
+```bash
+ssh -L 9090:127.0.0.1:9090 root@你的VPS公网IP
+```
+
+然后在本机浏览器打开 `http://127.0.0.1:9090`。如果 WebUI 设置了 Basic Auth，使用 `WEB_USERNAME` / `WEB_PASSWORD` 登录。不要开放 9090 到公网，也不要直接用 HTTP 在公网暴露管理界面。
+
+以后接入 Xboard 时，备份并编辑 `/opt/xboard-singbox-adapter/.env`，将 `XBOARD_ENABLED=true` 并填写面板 URL、HTTP Token、Node ID、节点类型；如需跨节点设备同步，再配置成对的 `XBOARD_WS_URL` 和 `XBOARD_WS_TOKEN`。之后执行 `sudo systemctl restart xboard-singbox-adapter`。
