@@ -362,9 +362,7 @@ func TestStandaloneCoreConfigLifecycle(t *testing.T) {
 	if !applied || !adapter.isSingBoxRunning() { t.Fatal("replacement apply did not leave the managed Core running") }
 	waitStandaloneStatsService(t, statsAddr)
 	assertStandaloneConfigListenPort(t, configPath, replacementPort)
-	if !sameFileContent(configPath+".backup", mustReadStandaloneConfig(t, configPath+".backup")) {
-		t.Fatal("rollback backup is not readable")
-	}
+	assertStandaloneConfigListenPort(t, configPath+".backup", initialPort)
 
 	if err := adapter.rollbackStandaloneConfig(); err != nil { t.Fatalf("rollback real Core config: %v", err) }
 	if !adapter.isSingBoxRunning() { t.Fatal("Core was not running after rollback") }
