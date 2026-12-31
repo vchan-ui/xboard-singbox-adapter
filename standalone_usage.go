@@ -136,6 +136,15 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 	if a.localStore.Snapshot().PolicyApplyPending {
 		snapshot := a.localStore.Snapshot()
 		if snapshot.Node == nil || !snapshot.Node.Enabled {
+			// A disabled/missing node cannot produce a usable replacement config.
+			// Stop only the Core child owned by this adapter before clearing the
+			// pending marker; never leave an old config serving suspended users.
+			a.applyMu.Lock()
+			stopErr := a.stopManagedSingBox()
+			a.applyMu.Unlock()
+			if stopErr != nil {
+				return fmt.Errorf("stop managed Core for disabled standalone node: %w", stopErr)
+			}
 			if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return err }
 		} else {
 			if err := a.applyStandalonePolicyConfig(); err != nil { return fmt.Errorf("apply expiry/quota suspension: %w", err) }
@@ -171,7 +180,11 @@ func (a *Adapter) recordStandalonePolicySync(syncErr error, now time.Time) error
 	message := ""
 	if syncErr != nil {
 		message = syncErr.Error()
-		if len(message) > 1024 { message = message[:1024] }
+		if len(message) > 1024 {
+			runes := []rune(message)
+			for len(string(runes)) > 1024 { runes = runes[:len(runes)-1] }
+			message = string(runes)
+		}
 	}
 	return a.localStore.Update(func(data *LocalStoreData) error {
 		data.PolicySyncError = message
