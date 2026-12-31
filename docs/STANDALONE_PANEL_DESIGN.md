@@ -128,6 +128,21 @@ Current boundary:
 - Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
 - Earlier generator CI runs exposed and fixed a missing model field, a duplicate test fixture name, a preview credential leak in the stats user list, and a missing uTLS build tag for Reality. The final pinned-Core matrix passes.
 
+### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verification pending)
+
+Implemented:
+- Added standalone-only Core status endpoint `GET /api/local/core/status`, reporting whether the adapter owns a running child, PID, start time, uptime, rollback availability, and the last child exit/error.
+- Added explicitly confirmed `POST /api/local/core/start`, `/stop`, and `/restart` operations. The operations share the config-apply mutex so apply/rollback and lifecycle actions cannot race.
+- Stop uses the adapter-owned process handle and the existing graceful-interrupt/timeout/kill path. No process-name scan, `systemctl`, or external service-manager operation is performed.
+- The child wait handler records its last exit result and error. Starting an already-running child is rejected instead of spawning a duplicate.
+- The standalone dashboard now shows Core state/PID, start time/uptime, rollback availability, last exit/error, and lifecycle controls with explicit confirmation.
+- Added API tests for status, confirmation requirements, and Xboard-mode 409 gating.
+
+Current boundary:
+- The status API reports only the child process created by this Adapter. An externally managed sing-box process is intentionally reported as not managed/not running by this panel.
+- Core version reporting and external systemd integration are not included in this stage.
+- CI verification is pending; VPS/client acceptance remains separate.
+
 ### Stage 4.3 — transactional config apply and rollback (implemented; CI verified)
 
 Implemented in `standalone_apply.go`:
