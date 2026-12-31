@@ -131,7 +131,12 @@ func TestLocalUserCRUDAndConcurrentCreation(t *testing.T) {
 }
 
 func TestLocalConfigPreservesSecretsAcrossReadAndUpdate(t *testing.T) {
-	s := newLocalAPITestServer(t, false)
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "local.json"))
+	if err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled:false}, localStore:store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	s := httptest.NewServer(mux)
 	defer s.Close()
 	put := func(payload string) *http.Response {
 		req, _ := http.NewRequest(http.MethodPut, s.URL+"/api/local/config", strings.NewReader(payload))
