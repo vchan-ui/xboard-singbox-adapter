@@ -165,12 +165,23 @@ func (a *Adapter) stopManagedSingBox() error {
 	if child == nil || child.Process == nil {
 		return nil
 	}
-	if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return fmt.Errorf("stop managed sing-box: %w", err)
+	if err := child.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		if killErr := child.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+			return fmt.Errorf("signal and kill managed sing-box: %w", killErr)
+		}
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for a.isSingBoxRunning() && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
+	}
+	if a.isSingBoxRunning() {
+		if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return fmt.Errorf("force-stop managed sing-box: %w", err)
+		}
+		deadline = time.Now().Add(3 * time.Second)
+		for a.isSingBoxRunning() && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	if a.isSingBoxRunning() {
 		return errors.New("timed out waiting for managed sing-box to exit")
@@ -195,18 +206,20 @@ func (a *Adapter) applyStandaloneConfig() (bool, error) {
 		return false, err
 	}
 	wasRunning := a.isSingBoxRunning()
-	if wasRunning {
-		if err := a.stopManagedSingBox(); err != nil {
-			return false, err
+	stoppedPrevious := false
+	activate := func() error {
+		if wasRunning {
+			if err := a.stopManagedSingBox(); err != nil { return err }
+			stoppedPrevious = true
 		}
+		return a.startSingBox()
+	}
+	reactivatePrevious := func() error {
+		if wasRunning && stoppedPrevious { return a.startSingBox() }
+		return nil
 	}
 	backupPath := a.cfg.ConfigPath + ".backup"
-	err = applyConfigTransaction(a.cfg.ConfigPath, backupPath, raw, a.startSingBox, func() error {
-		if wasRunning {
-			return a.startSingBox()
-		}
-		return nil
-	})
+	err = applyConfigTransaction(a.cfg.ConfigPath, backupPath, raw, activate, reactivatePrevious)
 	if err != nil {
 		return false, err
 	}
@@ -234,15 +247,22 @@ func (a *Adapter) rollbackStandaloneConfig() error {
 		return fmt.Errorf("saved rollback config failed sing-box check: %w", err)
 	}
 	wasRunning := a.isSingBoxRunning()
-	if wasRunning {
-		if err := a.stopManagedSingBox(); err != nil {
-			return err
-		}
-	}
-	return rollbackConfigTransaction(a.cfg.ConfigPath, backupPath, a.startSingBox, func() error {
+	stoppedPrevious := false
+	activate := func() error {
 		if wasRunning {
-			return a.startSingBox()
+			if err := a.stopManagedSingBox(); err != nil { return err }
+			stoppedPrevious = true
 		}
+		return a.startSingBox()
+	}
+	reactivatePrevious := func() error {
+		if wasRunning && stoppedPrevious { return a.startSingBox() }
 		return nil
-	})
+	}
+	return rollbackConfigTransaction(a.cfg.ConfigPath, backupPath, activate, reactivatePrevious)
+}
+
+func (a *Adapter) standaloneRollbackAvailable() bool {
+	_, err := os.Stat(a.cfg.ConfigPath + ".backup")
+	return err == nil
 }
