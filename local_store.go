@@ -128,6 +128,33 @@ func (s *LocalStore) Snapshot() LocalStoreData {
 	return out
 }
 
+// Update applies a mutation while holding the store lock, preventing concurrent
+// API requests from losing updates or allocating duplicate local user IDs.
+func (s *LocalStore) Update(mutator func(*LocalStoreData) error) error {
+	if s == nil { return errors.New("local store is not initialized") }
+	if mutator == nil { return errors.New("local store update function is required") }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	raw, err := json.Marshal(s.data)
+	if err != nil { return fmt.Errorf("clone local data: %w", err) }
+	var next LocalStoreData
+	if err := json.Unmarshal(raw, &next); err != nil { return fmt.Errorf("clone local data: %w", err) }
+	if err := mutator(&next); err != nil { return err }
+	if next.SchemaVersion == 0 { next.SchemaVersion = localStoreSchemaVersion }
+	if next.NextUserID == 0 { next.NextUserID = 1 }
+	if next.Users == nil { next.Users = []LocalUser{} }
+	if err := validateLocalStoreData(next); err != nil { return err }
+
+	previous := s.data
+	s.data = next
+	if err := s.persistLocked(); err != nil {
+		s.data = previous
+		return err
+	}
+	return nil
+}
+
 func (s *LocalStore) Replace(data LocalStoreData) error {
 	if s == nil {
 		return errors.New("local store is not initialized")
