@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,19 @@ func TestStandaloneCoreStatusReportsOnlyManagedChild(t *testing.T) {
 	a.mu.Unlock()
 	running := a.standaloneCoreStatus()
 	if running["running"] != true || running["pid"] != 4242 { t.Fatalf("managed child missing from status: %#v", running) }
+}
+
+func TestStandaloneManagedCoreStartDuplicateAndStop(t *testing.T) {
+	if runtime.GOOS == "windows" { t.Skip("shell helper process test is Unix-only") }
+	dir := t.TempDir()
+	fakeCore := filepath.Join(dir, "fake-sing-box")
+	if err := os.WriteFile(fakeCore, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled:false, SingBoxBin:fakeCore, ConfigPath:filepath.Join(dir, "config.json")}}
+	if err := a.startSingBox(); err != nil { t.Fatalf("start managed Core: %v", err) }
+	if status := a.standaloneCoreStatus(); status["running"] != true { t.Fatalf("Core did not enter running state: %#v", status) }
+	if err := a.startSingBox(); err == nil { t.Fatal("duplicate start should be rejected") }
+	if err := a.stopManagedSingBox(); err != nil { t.Fatalf("stop managed Core: %v", err) }
+	if status := a.standaloneCoreStatus(); status["running"] != false { t.Fatalf("Core still appears running after stop: %#v", status) }
 }
 
 func TestStandaloneCoreLifecycleAPIRequiresConfirmationAndRejectsXboard(t *testing.T) {
