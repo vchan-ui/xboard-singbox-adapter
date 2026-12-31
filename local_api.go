@@ -1,0 +1,158 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const maxLocalAPIRequest = 64 << 10
+
+func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
+	mux.HandleFunc("/api/local/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet { methodNotAllowed(w); return }
+		writeJSON(w, map[string]any{
+			"mode": "standalone",
+			"protocols": []string{"vless", "trojan", "hysteria2", "shadowsocks", "vmess", "tuic", "anytls", "socks"},
+			"transports": []string{"tcp", "ws", "grpc", "httpupgrade"},
+			"tls_modes": []string{"none", "tls", "reality"},
+			"config_apply": false,
+		})
+	})
+	mux.HandleFunc("/api/local/config", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		switch r.Method {
+		case http.MethodGet:
+			data := a.localStore.Snapshot()
+			if data.Node != nil {
+				node := *data.Node
+				node.TLSSettings = redactLocalSettings(node.TLSSettings)
+				node.TransportSettings = redactLocalSettings(node.TransportSettings)
+				writeJSON(w, map[string]any{"node": node})
+			} else { writeJSON(w, map[string]any{"node": nil}) }
+		case http.MethodPut:
+			var node LocalNodeConfig
+			if err := decodeLocalJSON(w, r, &node); err != nil { localAPIError(w, http.StatusBadRequest, err); return }
+			now := time.Now().UTC()
+			old := a.localStore.Snapshot()
+			if old.Node != nil { node.ID = old.Node.ID; node.CreatedAt = old.Node.CreatedAt } else {
+				if node.ID == "" { node.ID = "local-" + strconv.FormatInt(now.UnixNano(), 10) }
+				node.CreatedAt = now
+			}
+			node.Name = strings.TrimSpace(node.Name)
+			node.Protocol = strings.ToLower(strings.TrimSpace(node.Protocol))
+			node.Transport = strings.ToLower(strings.TrimSpace(node.Transport))
+			node.TLSMode = strings.ToLower(strings.TrimSpace(node.TLSMode))
+			if node.Listen == "" { node.Listen = "::" }
+			node.UpdatedAt = now
+			old.Node = &node
+			if err := a.localStore.Replace(old); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+			node.TLSSettings = redactLocalSettings(node.TLSSettings)
+			node.TransportSettings = redactLocalSettings(node.TransportSettings)
+			writeJSON(w, map[string]any{"ok": true, "node": node})
+		default: methodNotAllowed(w)
+		}
+	})
+	mux.HandleFunc("/api/local/users", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		switch r.Method {
+		case http.MethodGet:
+			users := a.localStore.Snapshot().Users
+			for i := range users { users[i].UUID = "" }
+			writeJSON(w, map[string]any{"users": users})
+		case http.MethodPost:
+			var input struct { Name string `json:"name"`; Enabled *bool `json:"enabled"`; ExpiresAt *time.Time `json:"expires_at"`; QuotaBytes int64 `json:"quota_bytes"`; SpeedLimit int64 `json:"speed_limit_mbps"`; DeviceLimit int `json:"device_limit"` }
+			if err := decodeLocalJSON(w, r, &input); err != nil { localAPIError(w, http.StatusBadRequest, err); return }
+			input.Name = strings.TrimSpace(input.Name)
+			if input.Name == "" || len(input.Name) > 128 { localAPIError(w, http.StatusUnprocessableEntity, errors.New("name must contain 1-128 characters")); return }
+			if input.QuotaBytes < 0 || input.SpeedLimit < 0 || input.DeviceLimit < 0 { localAPIError(w, http.StatusUnprocessableEntity, errors.New("limits must not be negative")); return }
+			uuid, err := newLocalUUID(); if err != nil { localAPIError(w, http.StatusInternalServerError, err); return }
+			data := a.localStore.Snapshot()
+			enabled := true; if input.Enabled != nil { enabled = *input.Enabled }
+			user := LocalUser{ID:data.NextUserID, Name:input.Name, UUID:uuid, Enabled:enabled, ExpiresAt:input.ExpiresAt, QuotaBytes:input.QuotaBytes, SpeedLimit:input.SpeedLimit, DeviceLimit:input.DeviceLimit, CreatedAt:time.Now().UTC(), UpdatedAt:time.Now().UTC()}
+			data.NextUserID++
+			data.Users = append(data.Users, user)
+			if err := a.localStore.Replace(data); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+			writeJSONStatus(w, http.StatusCreated, map[string]any{"ok":true, "user":maskedLocalUser(user), "credential":uuid})
+		default: methodNotAllowed(w)
+		}
+	})
+	mux.HandleFunc("/api/local/users/", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/local/users/"), "/")
+		parts := strings.Split(rest, "/")
+		if rest == "" || len(parts) > 2 { http.NotFound(w,r); return }
+		id, err := strconv.ParseInt(parts[0],10,64); if err != nil || id < 1 { http.NotFound(w,r); return }
+		if len(parts)==2 && parts[1] == "rotate-credential" {
+			if r.Method != http.MethodPost { methodNotAllowed(w); return }
+			uuid, err := newLocalUUID(); if err != nil { localAPIError(w,500,err); return }
+			data:=a.localStore.Snapshot(); found:=false
+			for i:=range data.Users { if data.Users[i].ID==id { data.Users[i].UUID=uuid; data.Users[i].UpdatedAt=time.Now().UTC(); found=true; break } }
+			if !found { http.NotFound(w,r); return }
+			if err:=a.localStore.Replace(data); err!=nil { localAPIError(w,500,err); return }
+			writeJSON(w,map[string]any{"ok":true,"credential":uuid})
+			return
+		}
+		if len(parts)!=1 { http.NotFound(w,r); return }
+		data:=a.localStore.Snapshot(); index:=-1
+		for i:=range data.Users { if data.Users[i].ID==id { index=i; break } }
+		if index<0 { http.NotFound(w,r); return }
+		switch r.Method {
+		case http.MethodPut:
+			var input struct { Name *string `json:"name"`; Enabled *bool `json:"enabled"`; ExpiresAt **time.Time `json:"expires_at"`; QuotaBytes *int64 `json:"quota_bytes"`; SpeedLimit *int64 `json:"speed_limit_mbps"`; DeviceLimit *int `json:"device_limit"` }
+			if err:=decodeLocalJSON(w,r,&input); err!=nil { localAPIError(w,400,err); return }
+			u:=&data.Users[index]
+			if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name) }
+			if input.Enabled!=nil { u.Enabled=*input.Enabled }
+			if input.ExpiresAt!=nil { u.ExpiresAt=*input.ExpiresAt }
+			if input.QuotaBytes!=nil { u.QuotaBytes=*input.QuotaBytes }
+			if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit }
+			if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit }
+			u.UpdatedAt=time.Now().UTC()
+			if err:=a.localStore.Replace(data); err!=nil { localAPIError(w,422,err); return }
+			writeJSON(w,map[string]any{"ok":true,"user":maskedLocalUser(*u)})
+		case http.MethodDelete:
+			data.Users=append(data.Users[:index],data.Users[index+1:]...)
+			if err:=a.localStore.Replace(data); err!=nil { localAPIError(w,500,err); return }
+			writeJSON(w,map[string]any{"ok":true})
+		default: methodNotAllowed(w)
+		}
+	})
+}
+
+func decodeLocalJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body==nil { return errors.New("request body is required") }
+	r.Body=http.MaxBytesReader(w,r.Body,maxLocalAPIRequest)
+	dec:=json.NewDecoder(r.Body); dec.DisallowUnknownFields()
+	if err:=dec.Decode(dst); err!=nil { return err }
+	if err:=dec.Decode(new(any)); err!=io.EOF { return errors.New("request must contain one JSON object") }
+	return nil
+}
+func methodNotAllowed(w http.ResponseWriter) { http.Error(w,"method not allowed",http.StatusMethodNotAllowed) }
+func localModeRequired(w http.ResponseWriter) { writeJSONStatus(w,http.StatusConflict,map[string]any{"ok":false,"error":"local management API is available only when XBOARD_ENABLED=false"}) }
+func localAPIError(w http.ResponseWriter, code int, err error) { writeJSONStatus(w,code,map[string]any{"ok":false,"error":err.Error()}) }
+func newLocalUUID() (string,error) {
+	var b [16]byte
+	if _,err:=rand.Read(b[:]); err!=nil { return "",err }
+	b[6]=(b[6]&0x0f)|0x40; b[8]=(b[8]&0x3f)|0x80
+	h:=hex.EncodeToString(b[:])
+	return fmt.Sprintf("%s-%s-%s-%s-%s",h[:8],h[8:12],h[12:16],h[16:20],h[20:]),nil
+}
+func maskedLocalUser(u LocalUser) LocalUser { u.UUID=""; return u }
+func redactLocalSettings(in map[string]any) map[string]any {
+	if in==nil { return nil }
+	out:=make(map[string]any,len(in))
+	for k,v:=range in {
+		lower:=strings.ToLower(k)
+		if strings.Contains(lower,"password") || strings.Contains(lower,"private") || strings.Contains(lower,"secret") || strings.Contains(lower,"uuid") || strings.Contains(lower,"key") { out[k]="[write-only]"; continue }
+		if nested,ok:=v.(map[string]any); ok { out[k]=redactLocalSettings(nested) } else { out[k]=v }
+	}
+	return out
+}
