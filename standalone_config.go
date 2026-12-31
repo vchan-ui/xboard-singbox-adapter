@@ -1,0 +1,196 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// GenerateStandaloneConfig builds a sing-box config from the standalone store.
+// It deliberately supports only combinations covered by generator tests.
+func GenerateStandaloneConfig(data LocalStoreData, statsAddr string) ([]byte, error) {
+	if data.Node == nil {
+		return nil, errors.New("standalone node configuration is not saved")
+	}
+	node := data.Node
+	if !node.Enabled {
+		return nil, errors.New("standalone node is disabled")
+	}
+	if err := validateLocalStoreData(data); err != nil {
+		return nil, err
+	}
+	if statsAddr == "" {
+		statsAddr = "127.0.0.1:10085"
+	}
+	host, _, err := net.SplitHostPort(statsAddr)
+	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+		return nil, errors.New("stats address must be a loopback host and port")
+	}
+
+	users := make([]any, 0, len(data.Users))
+	statsUsers := make([]string, 0, len(data.Users))
+	now := time.Now()
+	for _, user := range data.Users {
+		if !user.Enabled || (user.ExpiresAt != nil && !user.ExpiresAt.After(now)) {
+			continue
+		}
+		switch node.Protocol {
+		case "vless", "vmess":
+			entry := map[string]any{"name": user.UUID, "uuid": user.UUID}
+			if flow := optionString(node.Options, "flow"); flow != "" {
+				if node.Protocol != "vless" {
+					return nil, errors.New("flow is supported only for VLESS")
+				}
+				entry["flow"] = flow
+			}
+			users = append(users, entry)
+		case "trojan", "anytls":
+			users = append(users, map[string]any{"name": user.UUID, "password": user.UUID})
+		case "socks":
+			users = append(users, map[string]any{"username": user.UUID, "password": user.UUID})
+		default:
+			return nil, fmt.Errorf("protocol %q is not implemented by the standalone config generator", node.Protocol)
+		}
+		statsUsers = append(statsUsers, user.UUID)
+	}
+
+	inbound := map[string]any{
+		"type": node.Protocol, "tag": "standalone-in", "listen": node.Listen,
+		"listen_port": node.ListenPort, "users": users,
+	}
+	if err := applyStandaloneTransport(inbound, node); err != nil {
+		return nil, err
+	}
+	if err := applyStandaloneTLS(inbound, node); err != nil {
+		return nil, err
+	}
+	if node.Protocol == "anytls" && node.Transport != "tcp" {
+		return nil, errors.New("AnyTLS transport is not supported by this standalone generator")
+	}
+	if node.Protocol == "socks" && node.TLSMode != "none" {
+		return nil, errors.New("SOCKS inbound TLS is not supported")
+	}
+
+	root := map[string]any{
+		"log": map[string]any{"level": "info", "timestamp": true},
+		"inbounds": []any{inbound},
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
+		"route": map[string]any{"final": "direct"},
+		"experimental": map[string]any{"v2ray_api": map[string]any{
+			"listen": statsAddr, "stats": map[string]any{"enabled": true, "users": statsUsers},
+		}},
+	}
+	raw, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode standalone sing-box config: %w", err)
+	}
+	return raw, nil
+}
+
+func applyStandaloneTransport(inbound map[string]any, node *LocalNodeConfig) error {
+	if node.Transport == "tcp" {
+		if len(node.TransportSettings) > 0 {
+			return errors.New("TCP transport does not accept transport_settings")
+		}
+		return nil
+	}
+	settings := node.TransportSettings
+	if settings == nil {
+		return fmt.Errorf("%s transport requires transport_settings", node.Transport)
+	}
+	switch node.Transport {
+	case "ws":
+		transport := map[string]any{"type": "ws"}
+		if path := optionString(settings, "path"); path != "" {
+			transport["path"] = path
+		}
+		if headers, ok := settings["headers"].(map[string]any); ok && len(headers) > 0 {
+			transport["headers"] = headers
+		}
+		inbound["transport"] = transport
+	case "grpc":
+		transport := map[string]any{"type": "grpc"}
+		if name := optionString(settings, "service_name"); name != "" {
+			transport["service_name"] = name
+		}
+		inbound["transport"] = transport
+	case "httpupgrade":
+		transport := map[string]any{"type": "httpupgrade"}
+		if path := optionString(settings, "path"); path != "" {
+			transport["path"] = path
+		}
+		inbound["transport"] = transport
+	default:
+		return fmt.Errorf("transport %q is not implemented", node.Transport)
+	}
+	return nil
+}
+
+func applyStandaloneTLS(inbound map[string]any, node *LocalNodeConfig) error {
+	switch node.TLSMode {
+	case "none":
+		return nil
+	case "tls":
+		if node.Protocol == "socks" || node.Protocol == "shadowsocks" {
+			return fmt.Errorf("%s does not support this TLS configuration", node.Protocol)
+		}
+		serverName := optionString(node.TLSSettings, "server_name")
+		cert := optionString(node.TLSSettings, "certificate_path")
+		key := optionString(node.TLSSettings, "key_path")
+		if serverName == "" || !filepath.IsAbs(cert) || !filepath.IsAbs(key) {
+			return errors.New("TLS requires server_name and absolute certificate_path/key_path values")
+		}
+		inbound["tls"] = map[string]any{
+			"enabled": true, "server_name": serverName,
+			"certificate_path": cert, "key_path": key,
+		}
+		return nil
+	case "reality":
+		if node.Protocol != "vless" {
+			return errors.New("Reality is supported only for VLESS")
+		}
+		settings := node.TLSSettings
+		privateKey := optionString(settings, "private_key")
+		serverName := optionString(settings, "server_name")
+		handshakeServer := optionString(settings, "handshake_server")
+		handshakePort := optionInt(settings, "handshake_port")
+		if privateKey == "" || serverName == "" || handshakeServer == "" || handshakePort < 1 || handshakePort > 65535 {
+			return errors.New("Reality requires private_key, server_name, handshake_server and valid handshake_port")
+		}
+		reality := map[string]any{
+			"enabled": true,
+			"handshake": map[string]any{"server": handshakeServer, "server_port": handshakePort},
+			"private_key": privateKey,
+		}
+		if shortID := optionString(settings, "short_id"); shortID != "" {
+			reality["short_id"] = []string{shortID}
+		}
+		inbound["tls"] = map[string]any{"enabled": true, "server_name": serverName, "reality": reality}
+		return nil
+	default:
+		return fmt.Errorf("TLS mode %q is not implemented", node.TLSMode)
+	}
+}
+
+func optionString(values map[string]any, key string) string {
+	if values == nil { return "" }
+	value, _ := values[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func optionInt(values map[string]any, key string) int {
+	if values == nil { return 0 }
+	switch value := values[key].(type) {
+	case int: return value
+	case int64: return int(value)
+	case float64: return int(value)
+	case json.Number:
+		n, _ := value.Int64()
+		return int(n)
+	default: return 0
+	}
+}
