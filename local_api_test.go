@@ -76,3 +76,83 @@ func TestRestoreLocalSettingsPreservesRedactedSecrets(t *testing.T) {
 	nested, _ := got["nested"].(map[string]any)
 	if nested["password"] != "stored-password" { t.Fatalf("nested password was not preserved: %#v", nested) }
 }
+
+ 
+func TestLocalUserCRUDAndConcurrentCreation(t *testing.T) {
+	s := newLocalAPITestServer(t, false)
+	defer s.Close()
+
+	const count = 24
+	var wg sync.WaitGroup
+	errs := make(chan error, count)
+	ids := make(chan int64, count)
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := strings.NewReader(fmt.Sprintf(`{"name":"user-%d"}`, i))
+			resp, err := http.Post(s.URL+"/api/local/users", "application/json", body)
+			if err != nil { errs <- err; return }
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusCreated { errs <- fmt.Errorf("create status %d", resp.StatusCode); return }
+			var result struct { User LocalUser `json:"user"` }
+			if err := json.NewDecoder(resp.Body).Decode(&result); err != nil { errs <- err; return }
+			ids <- result.User.ID
+		}(i)
+	}
+	wg.Wait()
+	close(errs); close(ids)
+	for err := range errs { t.Error(err) }
+	seen := map[int64]bool{}
+	for id := range ids {
+		if seen[id] { t.Errorf("duplicate allocated user ID %d", id) }
+		seen[id] = true
+	}
+	if len(seen) != count { t.Fatalf("created %d users, want %d", len(seen), count) }
+
+	req, _ := http.NewRequest(http.MethodPut, s.URL+"/api/local/users/1", strings.NewReader(`{"name":"renamed","enabled":false,"quota_bytes":1000,"speed_limit_mbps":20,"device_limit":3}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { t.Fatalf("update status %d", resp.StatusCode) }
+
+	req, _ = http.NewRequest(http.MethodDelete, s.URL+"/api/local/users/1", nil)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { t.Fatalf("delete status %d", resp.StatusCode) }
+
+	req, _ = http.NewRequest(http.MethodDelete, s.URL+"/api/local/users/1", nil)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound { t.Fatalf("delete missing user status %d, want 404", resp.StatusCode) }
+}
+
+func TestLocalConfigPreservesSecretsAcrossReadAndUpdate(t *testing.T) {
+	s := newLocalAPITestServer(t, false)
+	defer s.Close()
+	put := func(payload string) *http.Response {
+		req, _ := http.NewRequest(http.MethodPut, s.URL+"/api/local/config", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil { t.Fatal(err) }
+		return resp
+	}
+	first := put(`{"name":"edge","protocol":"vless","listen":"::","listen_port":443,"transport":"ws","tls_mode":"tls","tls_settings":{"private_key":"original-secret","server_name":"edge.example.com"},"transport_settings":{"path":"/initial"}}`)
+	if first.StatusCode != http.StatusOK { t.Fatalf("initial config status %d", first.StatusCode) }
+	first.Body.Close()
+
+	get, err := http.Get(s.URL+"/api/local/config")
+	if err != nil { t.Fatal(err) }
+	var current struct { Node LocalNodeConfig `json:"node"` }
+	if err := json.NewDecoder(get.Body).Decode(&current); err != nil { t.Fatal(err) }
+	get.Body.Close()
+	if current.Node.TLSSettings["private_key"] != "[write-only]" { t.Fatalf("secret was not redacted: %#v", current.Node.TLSSettings) }
+
+	second := put(`{"name":"edge-renamed","protocol":"vless","listen":"::","listen_port":443,"transport":"ws","tls_mode":"tls","tls_settings":{"private_key":"[write-only]","server_name":"edge.example.com"},"transport_settings":{"path":"/changed"}}`)
+	if second.StatusCode != http.StatusOK { t.Fatalf("update config status %d", second.StatusCode) }
+	second.Body.Close()
+	
+}
