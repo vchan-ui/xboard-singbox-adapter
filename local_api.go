@@ -119,6 +119,41 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		if err := a.rollbackStandaloneConfig(); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
 		writeJSON(w, map[string]any{"ok": true, "rolled_back": true, "running": a.isSingBoxRunning(), "rollback_available": a.standaloneRollbackAvailable()})
 	})
+	mux.HandleFunc("/api/local/core/status", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		if r.Method != http.MethodGet { methodNotAllowed(w); return }
+		writeJSON(w, a.standaloneCoreStatus())
+	})
+	for _, operation := range []string{"start", "stop", "restart"} {
+		op := operation
+		mux.HandleFunc("/api/local/core/"+op, func(w http.ResponseWriter, r *http.Request) {
+			if a.cfg.XboardEnabled { localModeRequired(w); return }
+			if r.Method != http.MethodPost { methodNotAllowed(w); return }
+			var input struct { Confirm bool `json:"confirm"` }
+			if err := decodeLocalJSON(w, r, &input); err != nil { localAPIError(w, http.StatusBadRequest, err); return }
+			if !input.Confirm { localAPIError(w, http.StatusUnprocessableEntity, errors.New("explicit confirmation is required")); return }
+			a.applyMu.Lock()
+			defer a.applyMu.Unlock()
+			var err error
+			switch op {
+			case "start":
+				a.mu.Lock(); a.manualStopped = false; running := a.child != nil; a.mu.Unlock()
+				if running { err = errors.New("managed sing-box is already running") } else { err = a.startSingBox() }
+			case "stop":
+				a.mu.Lock(); a.manualStopped = true; a.mu.Unlock()
+				err = a.stopManagedSingBox()
+			case "restart":
+				a.mu.Lock(); a.manualStopped = false; running := a.child != nil; a.mu.Unlock()
+				if running { err = a.stopManagedSingBox() }
+				if err == nil { err = a.startSingBox() }
+			}
+			if err != nil {
+				a.mu.Lock(); a.childLastError = err.Error(); a.mu.Unlock()
+				localAPIError(w, http.StatusUnprocessableEntity, err); return
+			}
+			writeJSON(w, map[string]any{"ok": true, "operation": op, "status": a.standaloneCoreStatus()})
+		})
+	}
 	mux.HandleFunc("/api/local/users", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
 		switch r.Method {
