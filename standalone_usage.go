@@ -136,6 +136,10 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 	}
 	// Expiry/quota state is reflected in the generated config immediately.
 	if a.localStore.Snapshot().PolicyApplyPending {
+		if a.localStore.Snapshot().Node == nil {
+			if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return err }
+			return nil
+		}
 		if err := a.applyStandalonePolicyConfig(); err != nil { return fmt.Errorf("apply expiry/quota suspension: %w", err) }
 		if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return fmt.Errorf("clear policy apply marker: %w", err) }
 	}
@@ -187,9 +191,4 @@ func (a *Adapter) pushStandaloneUserPolicies(users []User) error {
 	return nil
 }
 
-func localUsagePayload(data LocalStoreData) map[string]any {
-	users := make([]LocalUser, len(data.Users))
-	for i, user := range data.Users { users[i] = maskedLocalUser(user) }
-	return map[string]any{"users":users, "updated_at":data.UsageUpdatedAt, "core_running":false}
-}
 
