@@ -58,8 +58,12 @@ func TestLocalConfigRejectsUnsupportedProtocolAndPersistsValidNode(t *testing.T)
 
 func TestLocalAPIUnavailableInXboardMode(t *testing.T) {
 	s:=newLocalAPITestServer(t,true); defer s.Close()
-	resp,err:=http.Get(s.URL+"/api/local/users"); if err!=nil { t.Fatal(err) }; defer resp.Body.Close()
-	if resp.StatusCode!=http.StatusConflict { t.Fatalf("status=%d, want 409",resp.StatusCode) }
+	for _, path := range []string{"/api/local/capabilities", "/api/local/config", "/api/local/users"} {
+		resp, err := http.Get(s.URL + path)
+		if err != nil { t.Fatal(err) }
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict { t.Errorf("%s status=%d, want 409", path, resp.StatusCode) }
+	}
 }
 
  
