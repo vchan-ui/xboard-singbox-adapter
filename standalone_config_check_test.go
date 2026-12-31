@@ -10,11 +10,42 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestStandaloneValidationEndpointUsesPinnedCoreWithoutApplying(t *testing.T) {
+	binary := os.Getenv("SINGBOX_BIN")
+	if binary == "" { t.Skip("SINGBOX_BIN is not set; CI runs this test after building the pinned Core") }
+	data := sampleStandaloneData()
+	data.Node.Listen = "127.0.0.1"
+	data.Node.Transport = "tcp"
+	data.Node.TransportSettings = nil
+	data.Node.TLSMode = "none"
+	data.Node.TLSSettings = nil
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "local.json"))
+	if err != nil { t.Fatal(err) }
+	if err := store.Replace(data); err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled: false, SingBoxBin: binary, StatsAddr: "127.0.0.1:10085"}, localStore: store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/local/config/validate")
+	if err != nil { t.Fatal(err) }
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { t.Fatalf("validation status=%d, want 200", resp.StatusCode) }
+	var result map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil { t.Fatal(err) }
+	if result["valid"] != true || result["checked"] != true || result["applied"] != false {
+		t.Fatalf("unexpected validation response: %#v", result)
+	}
+}
 
 func TestStandaloneGeneratedConfigsPassPinnedSingBoxCheck(t *testing.T) {
 	binary := os.Getenv("SINGBOX_BIN")
