@@ -121,7 +121,7 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 	var counters map[string]Counters
 	var queryErr error
 	if a.isSingBoxRunning() { counters, queryErr = queryStandaloneTraffic(ctx, a.cfg.StatsAddr) }
-	disabledAny, accountErr := a.accountStandaloneUsage(counters, queryErr == nil && counters != nil, time.Now().UTC())
+	_, accountErr := a.accountStandaloneUsage(counters, queryErr == nil && counters != nil, time.Now().UTC())
 	if accountErr != nil { return accountErr }
 	if queryErr != nil && a.isSingBoxRunning() { log.Printf("standalone traffic accounting unavailable: %v", queryErr) }
 
