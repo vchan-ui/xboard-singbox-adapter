@@ -287,6 +287,8 @@ sudo bash deploy/configure-webui.sh
 
 以后更换域名时，先解析新域名到同一台 VPS、为新域名准备证书，再次运行该脚本输入新域名即可。脚本使用独立的 `xboard-adapter-webui.conf`，会替换这份 Web UI 站点配置，不需要修改程序代码或重新编译。
 
+配置助手会优先识别 aaPanel 的 `/www/server/panel/vhost/nginx/` 站点目录；普通 Debian/Ubuntu Nginx 则使用 `sites-available` 或 `conf.d`。
+
 ### 安全要求
 
 - Adapter 必须绑定 loopback；程序会拒绝 `0.0.0.0` 等公网监听地址。
