@@ -20,6 +20,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 - **独立 WebUI 模式**：设置 `XBOARD_ENABLED=false` 后无需 Xboard 地址、Token 或 Node ID；只启动 WebUI，不执行面板同步。
 - 根据节点类型生成 sing-box inbound 配置。
 - **独立模式 Core 进程恢复（开发分支）**：后台 worker 检测 Adapter 自己管理的 sing-box 子进程意外退出，在节点仍启用且未被手动停止时自动重启；连续启动失败采用 10 秒起步、最高 5 分钟的指数退避。不会接管或重启外部 systemd 管理的 Core。
+- **恢复回归测试**：CI 使用固定版本的真实 sing-box Core 验证意外退出后自动恢复、通过 Web API 手动停止后不自动拉起，以及节点禁用时不启动 Core；配置应用失败和回滚失败时也验证旧进程恢复。上述测试通过前仅视为开发实现，VPS 长期运行仍待实测。
 - 先运行 `sing-box check` 校验候选配置，再替换配置并启动 / 重启 sing-box。
 - 启用 sing-box V2Ray API 用户级统计，并将 UUID 对应到 Xboard 用户 ID。
 - 可选连接 Xboard NodeWorker WebSocket：独立配置 WS URL / 面板 `server_token`，完成节点认证、`ping`/`pong`、全局 `sync.devices` 快照接收、`request.devices` 请求及本节点 `report.devices` 上报；断线自动重连；检测到已认证会话断开时，Adapter 会立即通知 Core 将设备快照标记为过期，Core 在收到新快照前 fail-open。
