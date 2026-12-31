@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -39,13 +40,15 @@ func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("atomically replace %s: %w", path, err)
 	}
-	dirFile, err := os.Open(dir)
-	if err == nil {
-		err = dirFile.Sync()
-		_ = dirFile.Close()
-	}
-	if err != nil {
-		return fmt.Errorf("sync config directory: %w", err)
+	if runtime.GOOS != "windows" {
+		dirFile, err := os.Open(dir)
+		if err == nil {
+			err = dirFile.Sync()
+			_ = dirFile.Close()
+		}
+		if err != nil {
+			return fmt.Errorf("sync config directory: %w", err)
+		}
 	}
 	return nil
 }
