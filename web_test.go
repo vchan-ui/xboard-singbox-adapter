@@ -62,3 +62,14 @@ func TestWebConfigRequiresLoopbackAndCredentialPair(t *testing.T) {
 	}
 }
 
+
+func TestStandaloneModeBlocksPanelAndCoreControls(t *testing.T) {
+	a := &Adapter{cfg: Settings{XboardEnabled: false}}
+	if err := requireXboardMode(a); err == nil {
+		t.Fatal("standalone mode must block Xboard sync and Core start/restart actions")
+	}
+	a.cfg.XboardEnabled = true
+	if err := requireXboardMode(a); err != nil {
+		t.Fatalf("Xboard mode should allow panel actions: %v", err)
+	}
+}
