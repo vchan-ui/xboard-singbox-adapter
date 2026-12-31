@@ -57,12 +57,14 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 					node.ID = "local-" + strconv.FormatInt(now.UnixNano(), 10)
 					node.CreatedAt = now
 				}
-				data.Node = &node
+				storedNode := node
+				data.Node = &storedNode
 				return nil
 			}); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
-			node.TLSSettings = redactLocalSettings(node.TLSSettings)
-			node.TransportSettings = redactLocalSettings(node.TransportSettings)
-			writeJSON(w, map[string]any{"ok": true, "node": node})
+			responseNode := node
+			responseNode.TLSSettings = redactLocalSettings(node.TLSSettings)
+			responseNode.TransportSettings = redactLocalSettings(node.TransportSettings)
+			writeJSON(w, map[string]any{"ok": true, "node": responseNode})
 		default: methodNotAllowed(w)
 		}
 	})
