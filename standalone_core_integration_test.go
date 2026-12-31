@@ -364,6 +364,39 @@ func TestStandaloneCoreConfigLifecycle(t *testing.T) {
 	assertStandaloneConfigListenPort(t, configPath, replacementPort)
 	assertStandaloneConfigListenPort(t, configPath+".backup", initialPort)
 
+	// A valid config that cannot bind its port must not displace the active
+	// Core. The transaction should restore the previous files and process.
+	blockedListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	blockedPort := blockedListener.Addr().(*net.TCPAddr).Port
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Node.ListenPort = blockedPort
+		return nil
+	}); err != nil { _ = blockedListener.Close(); t.Fatal(err) }
+	if _, err := adapter.applyStandaloneConfig(); err == nil {
+		_ = blockedListener.Close()
+		t.Fatal("apply unexpectedly succeeded while the candidate port was occupied")
+	}
+	_ = blockedListener.Close()
+	if !adapter.isSingBoxRunning() { t.Fatal("previous Core was not restored after failed apply") }
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneConfigListenPort(t, configPath, replacementPort)
+	assertStandaloneConfigListenPort(t, configPath+".backup", initialPort)
+
+	// Likewise, if the saved rollback config cannot bind, rollback must
+	// preserve the replacement config and bring its Core back.
+	rollbackBlocker, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(initialPort)))
+	if err != nil { t.Fatalf("reserve original port to force rollback activation failure: %v", err) }
+	if err := adapter.rollbackStandaloneConfig(); err == nil {
+		_ = rollbackBlocker.Close()
+		t.Fatal("rollback unexpectedly succeeded while the saved config port was occupied")
+	}
+	_ = rollbackBlocker.Close()
+	if !adapter.isSingBoxRunning() { t.Fatal("replacement Core was not restored after failed rollback") }
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneConfigListenPort(t, configPath, replacementPort)
+	assertStandaloneConfigListenPort(t, configPath+".backup", initialPort)
+
 	if err := adapter.rollbackStandaloneConfig(); err != nil { t.Fatalf("rollback real Core config: %v", err) }
 	if !adapter.isSingBoxRunning() { t.Fatal("Core was not running after rollback") }
 	waitStandaloneStatsService(t, statsAddr)
