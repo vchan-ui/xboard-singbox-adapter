@@ -2,9 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStandaloneGeneratedConfigsPassPinnedSingBoxCheck(t *testing.T) {
@@ -74,12 +81,25 @@ func TestStandaloneGeneratedConfigsPassPinnedSingBoxCheck(t *testing.T) {
 		certDir := t.TempDir()
 		certPath := filepath.Join(certDir, "cert.pem")
 		keyPath := filepath.Join(certDir, "key.pem")
-		if err := os.WriteFile(certPath, []byte("test certificate"), 0600); err != nil {
-			t.Fatal(err)
+		privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil { t.Fatal(err) }
+		template := x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject: pkix.Name{CommonName: "edge.example.test"},
+			DNSNames: []string{"edge.example.test"},
+			NotBefore: time.Now().Add(-time.Hour),
+			NotAfter: time.Now().Add(time.Hour),
+			KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}
-		if err := os.WriteFile(keyPath, []byte("test key"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		der, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+		if err != nil { t.Fatal(err) }
+		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
+		if err != nil { t.Fatal(err) }
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		if err := os.WriteFile(certPath, certPEM, 0600); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(keyPath, keyPEM, 0600); err != nil { t.Fatal(err) }
 		data.Node.TLSSettings = map[string]any{
 			"server_name": "edge.example.test",
 			"certificate_path": certPath,
