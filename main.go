@@ -103,6 +103,8 @@ type Adapter struct {
 	childStartedAt time.Time
 	childLastExit  string
 	childLastError string
+	standaloneRestartAttemptAt time.Time
+	standaloneRestartFailures int
 	syncMu         sync.Mutex
 	lastSync       time.Time
 	lastError      string
