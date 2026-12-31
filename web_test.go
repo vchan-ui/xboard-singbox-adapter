@@ -47,15 +47,18 @@ func TestRemoteWebBindRequiresCredentials(t *testing.T) {
 	}
 }
 
-func TestWebConfigRequiresHTTPSAndCredentialsForRemoteBind(t *testing.T) {
-	if err := validateWebConfig("0.0.0.0:18443", "admin", "strong-password", "", ""); err == nil {
-		t.Fatal("expected remote HTTP bind to be rejected")
+func TestWebConfigRequiresLoopbackAndCredentialPair(t *testing.T) {
+	if err := validateWebConfig("127.0.0.1:9090", "admin", "strong-password"); err != nil {
+		t.Fatalf("loopback HTTP behind reverse proxy should be allowed: %v", err)
 	}
-	if err := validateWebConfig("0.0.0.0:18443", "", "", "/cert.pem", "/key.pem"); err == nil {
-		t.Fatal("expected remote bind without credentials to be rejected")
+	if err := validateWebConfig("0.0.0.0:9090", "admin", "strong-password"); err == nil {
+		t.Fatal("expected public bind to be rejected; TLS belongs on the VPS reverse proxy")
 	}
-	if err := validateWebConfig("0.0.0.0:18443", "admin", "strong-password", "/cert.pem", "/key.pem"); err != nil {
-		t.Fatalf("valid HTTPS remote bind rejected: %v", err)
+	if err := validateWebConfig("127.0.0.1:9090", "admin", ""); err == nil {
+		t.Fatal("expected incomplete Basic Auth credentials to be rejected")
+	}
+	if err := validateWebConfig("127.0.0.1:9090", "", ""); err != nil {
+		t.Fatalf("loopback SSH-tunnel access without Basic Auth should remain supported: %v", err)
 	}
 }
 
