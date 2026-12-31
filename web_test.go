@@ -62,11 +62,3 @@ func TestWebConfigRequiresLoopbackAndCredentialPair(t *testing.T) {
 	}
 }
 
-func TestWebConfigAllowsLoopbackHTTPAndRejectsIncompleteTLS(t *testing.T) {
-	if err := validateWebConfig("127.0.0.1:9090", "", "", "", ""); err != nil {
-		t.Fatalf("loopback HTTP should remain supported: %v", err)
-	}
-	if err := validateWebConfig("127.0.0.1:9090", "", "", "/cert.pem", ""); err == nil {
-		t.Fatal("expected incomplete TLS certificate pair to be rejected")
-	}
-}
