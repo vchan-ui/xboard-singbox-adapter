@@ -321,3 +321,71 @@ func waitStandaloneTCP(t *testing.T, addr string) {
 	}
 	t.Fatalf("TCP listener %s did not become ready", addr)
 }
+
+
+// TestStandaloneCoreConfigLifecycle uses the pinned real Core binary to exercise
+// adapter-managed start, config replacement, process restart and rollback.
+func TestStandaloneCoreConfigLifecycle(t *testing.T) {
+	binary := os.Getenv("SINGBOX_BIN")
+	if binary == "" { t.Skip("SINGBOX_BIN is not set; CI runs this against the pinned Core binary") }
+	if _, err := os.Stat(binary); err != nil { t.Fatalf("SINGBOX_BIN unavailable: %v", err) }
+
+	initialPort := reserveStandaloneTCPPort(t)
+	replacementPort := reserveStandaloneTCPPort(t)
+	statsAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(reserveStandaloneTCPPort(t)))
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "lifecycle-store.json"))
+	if err != nil { t.Fatal(err) }
+	user := LocalUser{ID:1, Name:"lifecycle-user", UUID:"123e4567-e89b-42d3-a456-426614174000", Enabled:true}
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Node = &LocalNodeConfig{ID:"lifecycle-node", Name:"Lifecycle test", Enabled:true, Protocol:"vless", Listen:"127.0.0.1", ListenPort:initialPort, Transport:"tcp", TLSMode:"none"}
+		data.Users = []LocalUser{user}
+		data.NextUserID = 2
+		return nil
+	}); err != nil { t.Fatal(err) }
+
+	configPath := filepath.Join(t.TempDir(), "active-sing-box.json")
+	adapter := &Adapter{cfg:Settings{XboardEnabled:false, SingBoxBin:binary, ConfigPath:configPath, StatsAddr:statsAddr}, localStore:store}
+	defer func() { _ = adapter.stopManagedSingBox() }()
+
+	applied, err := adapter.applyStandaloneConfig()
+	if err != nil { t.Fatalf("first real Core config apply/start: %v", err) }
+	if !applied || !adapter.isSingBoxRunning() { t.Fatal("first apply did not start the managed Core") }
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneConfigListenPort(t, configPath, initialPort)
+
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Node.ListenPort = replacementPort
+		return nil
+	}); err != nil { t.Fatal(err) }
+	applied, err = adapter.applyStandaloneConfig()
+	if err != nil { t.Fatalf("replace config and restart real Core: %v", err) }
+	if !applied || !adapter.isSingBoxRunning() { t.Fatal("replacement apply did not leave the managed Core running") }
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneConfigListenPort(t, configPath, replacementPort)
+	if !sameFileContent(configPath+".backup", mustReadStandaloneConfig(t, configPath+".backup")) {
+		t.Fatal("rollback backup is not readable")
+	}
+
+	if err := adapter.rollbackStandaloneConfig(); err != nil { t.Fatalf("rollback real Core config: %v", err) }
+	if !adapter.isSingBoxRunning() { t.Fatal("Core was not running after rollback") }
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneConfigListenPort(t, configPath, initialPort)
+	assertStandaloneConfigListenPort(t, configPath+".backup", replacementPort)
+	t.Logf("real Core lifecycle passed: initial port %d -> replacement %d -> rollback %d; managed process running", initialPort, replacementPort, initialPort)
+}
+
+func mustReadStandaloneConfig(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil { t.Fatalf("read config %s: %v", path, err) }
+	return raw
+}
+
+func assertStandaloneConfigListenPort(t *testing.T, path string, want int) {
+	t.Helper()
+	var config struct { Inbounds []struct { ListenPort int `json:"listen_port"` } `json:"inbounds"` }
+	if err := json.Unmarshal(mustReadStandaloneConfig(t, path), &config); err != nil { t.Fatalf("decode config %s: %v", path, err) }
+	if len(config.Inbounds) != 1 || config.Inbounds[0].ListenPort != want {
+		t.Fatalf("config %s listen port = %#v, want %d", path, config.Inbounds, want)
+	}
+}
