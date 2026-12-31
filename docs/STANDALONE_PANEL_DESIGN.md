@@ -146,19 +146,34 @@ Important boundaries:
 - Quota/expiry enforcement changes the local user state and generated inbound user list. Enforcement is only active after the generated config is successfully applied; the persisted pending marker causes retries if that step fails.
 - GitHub Actions run #443 passed Linux amd64/arm64, Windows amd64, Windows installer validation, and Docker Compose build/runtime smoke; Release was skipped. VPS acceptance and real client interoperability remain later validation steps.
 
-### Stage 4.5.2 — real Core policy RPC integration (implementation added; CI pending)
+### Stage 4.5.2 — real Core policy RPC integration (implemented; CI verified)
 
 The first real-Core integration pass addresses an enforcement gap found during source-level review of the pinned fork:
 
-- `SyncDeviceLimits` updates only per-user limits. The Core admission controller intentionally fails open until it receives a fresh device/IP snapshot through `SyncDeviceState`; therefore sending limits alone did not activate standalone device-count enforcement.
-- The standalone worker now queries the Core's live `QueryOnlineIPs` snapshot, maps UUIDs back to local user IDs, and sends `SyncDeviceState` with the current per-user IP set and device limit. If the online-IP query fails, it falls back to `SyncDeviceLimits` without fabricating a fresh snapshot.
-- Speed policies continue to use `SyncUserSpeedLimits`.
-- Added a conditional integration test that starts the exact pinned sing-box binary built by CI and exercises `QueryStats`, `QueryOnlineIPs`, `SyncUserSpeedLimits`, `SyncDeviceState`, and `SyncDeviceLimits` over the real Core gRPC server. The test is wired into the Linux amd64 pinned-Core CI validation step.
+- `SyncDeviceLimits` updates only per-user limits. The Core admission controller intentionally fails open until it receives a fresh device/IP snapshot through `SyncDeviceState`; sending limits alone did not activate standalone device-count enforcement.
+- The standalone worker queries the Core's live `QueryOnlineIPs` snapshot, maps UUIDs back to local user IDs, and sends `SyncDeviceState` with the current per-user IP set and device limit. If the online-IP query fails, it falls back to `SyncDeviceLimits` without fabricating a fresh snapshot.
+- Speed policies use `SyncUserSpeedLimits`.
+- Added a conditional integration test that starts the exact pinned sing-box binary built by CI and exercises `QueryStats`, `QueryOnlineIPs`, `SyncUserSpeedLimits`, `SyncDeviceState`, and `SyncDeviceLimits` over the real Core gRPC server.
+
+Validation:
+- GitHub Actions run #450 passed the Linux amd64 pinned-Core integration step and the platform build/packaging matrix; Release was skipped.
+- This stage verifies real Core RPC registration and policy callback acceptance. It does not yet prove client traffic shaping or device-limit rejection.
+
+### Stage 4.5.3 — authenticated client traffic policy integration (implementation added; CI pending)
+
+Added a second pinned-Core integration test that starts one real VLESS server Core and two real VLESS client Core processes:
+
+- Client processes bind distinct loopback source addresses (`127.0.0.2` and `127.0.0.3`) so the server sees two distinct source IPs, rather than two connections from one device address.
+- Transfers a generated HTTP payload in both directions through the authenticated VLESS tunnel with a 1 Mbps per-user speed policy and asserts that both upload and download take materially longer than an unshaped local transfer.
+- Holds a live session from the first source IP, checks that `QueryOnlineIPs` reports that address, and verifies a second unique source IP is rejected when the device limit is one.
+- Queries the real Core per-user traffic counters after the transfers and asserts both uplink and downlink are non-zero.
+- The test is wired into the Linux amd64 pinned-Core CI validation command.
 
 Validation boundary:
-- The new integration test and full build matrix have been committed but have not yet completed CI at the time of this documentation update.
-- This verifies that the real Core accepts the adapter's RPC calls and that its configured callbacks are reachable. It does not yet simulate authenticated client traffic, prove actual Mbps shaping or device-limit rejection, or verify non-empty per-user traffic counters and online IPs from a real session.
-- VPS deployment and client acceptance remain explicitly pending; no existing VPS service is changed by this stage.
+- The new client traffic test and expanded CI command have been committed; their CI result is pending.
+- The speed assertions are deliberately integration-level timing checks, not a benchmark or precise throughput guarantee. They verify that the configured policy has a measurable effect in this local CI environment.
+- The device test covers one Core process and two source IPs. It does not prove globally atomic device admission across multiple independent Core nodes.
+- No VPS deployment, external client acceptance, Xboard connection, or Release is performed by this stage.
 
 ### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verified)
 
