@@ -28,7 +28,8 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			"config_generation": true,
 			"config_preview": true,
 			"config_validation": true,
-			"config_apply": false,
+			"config_apply": true,
+			"config_rollback": true,
 		})
 	})
 	mux.HandleFunc("/api/local/config", func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +99,25 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			return
 		}
 		writeJSON(w, map[string]any{"valid": true, "checked": true, "applied": false, "core": "configured sing-box binary"})
+	})
+	mux.HandleFunc("/api/local/config/apply", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		if r.Method != http.MethodPost { methodNotAllowed(w); return }
+		var input struct { Confirm bool `json:"confirm"` }
+		if err := decodeLocalJSON(w, r, &input); err != nil { localAPIError(w, http.StatusBadRequest, err); return }
+		if !input.Confirm { localAPIError(w, http.StatusUnprocessableEntity, errors.New("explicit confirmation is required")); return }
+		applied, err := a.applyStandaloneConfig()
+		if err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+		writeJSON(w, map[string]any{"ok": true, "applied": applied, "running": a.isSingBoxRunning(), "rollback_available": true})
+	})
+	mux.HandleFunc("/api/local/config/rollback", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		if r.Method != http.MethodPost { methodNotAllowed(w); return }
+		var input struct { Confirm bool `json:"confirm"` }
+		if err := decodeLocalJSON(w, r, &input); err != nil { localAPIError(w, http.StatusBadRequest, err); return }
+		if !input.Confirm { localAPIError(w, http.StatusUnprocessableEntity, errors.New("explicit confirmation is required")); return }
+		if err := a.rollbackStandaloneConfig(); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+		writeJSON(w, map[string]any{"ok": true, "rolled_back": true, "running": a.isSingBoxRunning(), "rollback_available": true})
 	})
 	mux.HandleFunc("/api/local/users", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
