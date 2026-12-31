@@ -138,14 +138,14 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			switch op {
 			case "start":
 				a.mu.Lock(); a.manualStopped = false; running := a.child != nil; a.mu.Unlock()
-				if running { err = errors.New("managed sing-box is already running") } else { err = a.startSingBox() }
+				if running { err = errors.New("managed sing-box is already running") } else { err = a.startStandaloneCore() }
 			case "stop":
 				a.mu.Lock(); a.manualStopped = true; a.mu.Unlock()
 				err = a.stopManagedSingBox()
 			case "restart":
 				a.mu.Lock(); a.manualStopped = false; running := a.child != nil; a.mu.Unlock()
 				if running { err = a.stopManagedSingBox() }
-				if err == nil { err = a.startSingBox() }
+				if err == nil { err = a.startStandaloneCore() }
 			}
 			if err != nil {
 				a.mu.Lock(); a.childLastError = err.Error(); a.mu.Unlock()
