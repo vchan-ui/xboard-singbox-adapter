@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -69,6 +71,34 @@ func TestStandaloneGeneratedConfigsPassPinnedSingBoxCheck(t *testing.T) {
 		}
 		if err := CheckStandaloneConfig(context.Background(), binary, raw); err != nil {
 			t.Fatalf("pinned sing-box rejected generated config: %v", err)
+		}
+	})
+
+	t.Run("VLESS Reality over TCP", func(t *testing.T) {
+		data := sampleStandaloneData()
+		data.Node.Listen = "127.0.0.1"
+		data.Node.Transport = "tcp"
+		data.Node.TransportSettings = nil
+		data.Node.TLSMode = "reality"
+		privateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil { t.Fatal(err) }
+		data.Node.TLSSettings = map[string]any{
+			"private_key": base64.RawURLEncoding.EncodeToString(privateKey.Bytes()),
+			"server_name": "www.example.com",
+			"handshake_server": "www.example.com",
+			"handshake_port": 443,
+		}
+		data.Node.Options = map[string]any{"flow": "xtls-rprx-vision"}
+		raw, err := GenerateStandaloneConfig(data, "127.0.0.1:10085")
+		if err != nil { t.Fatalf("generate config: %v", err) }
+		if err := CheckStandaloneConfig(context.Background(), binary, raw); err != nil {
+			t.Fatalf("pinned sing-box rejected Reality config: %v", err)
+		}
+	})
+
+	t.Run("reject malformed JSON", func(t *testing.T) {
+		if err := CheckStandaloneConfig(context.Background(), binary, []byte("{not-json")); err == nil {
+			t.Fatal("expected pinned sing-box to reject malformed JSON")
 		}
 	})
 
