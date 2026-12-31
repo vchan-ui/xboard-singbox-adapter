@@ -58,7 +58,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			id := strconv.FormatInt(user.ID, 10)
 			items = append(items, map[string]any{"user":maskedLocalUser(user), "online_ips":online[id]})
 		}
-		writeJSON(w, map[string]any{"users":items, "updated_at":data.UsageUpdatedAt, "core_running":a.isSingBoxRunning(), "policy_apply_pending":data.PolicyApplyPending, "online_error":onlineErr})
+		writeJSON(w, map[string]any{"users":items, "updated_at":data.UsageUpdatedAt, "core_running":a.isSingBoxRunning(), "policy_apply_pending":data.PolicyApplyPending, "policy_sync_updated_at":data.PolicySyncUpdatedAt, "policy_sync_error":data.PolicySyncError, "online_error":onlineErr})
 	})
 	mux.HandleFunc("/api/local/config", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
