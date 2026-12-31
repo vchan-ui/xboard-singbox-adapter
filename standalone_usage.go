@@ -131,31 +131,53 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 	if accountErr != nil { return accountErr }
 	if queryErr != nil && a.isSingBoxRunning() { log.Printf("standalone traffic accounting unavailable: %v", queryErr) }
 
-	// Translate local users to the adapter's shared policy request model.
+	// Expiry/quota state is reflected in the generated config before dynamic
+	// policies are pushed, because applying it may restart the managed Core.
+	if a.localStore.Snapshot().PolicyApplyPending {
+		snapshot := a.localStore.Snapshot()
+		if snapshot.Node == nil || !snapshot.Node.Enabled {
+			if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return err }
+		} else {
+			if err := a.applyStandalonePolicyConfig(); err != nil { return fmt.Errorf("apply expiry/quota suspension: %w", err) }
+			if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return fmt.Errorf("clear policy apply marker: %w", err) }
+		}
+	}
+
+	if !a.isSingBoxRunning() { return nil }
 	localUsers := a.localStore.Snapshot().Users
 	users := make([]User, 0, len(localUsers))
 	for _, user := range localUsers {
 		users = append(users, User{ID:user.ID, UUID:user.UUID, SpeedLimit:user.SpeedLimit, DeviceLimit:user.DeviceLimit})
 	}
-	if a.isSingBoxRunning() {
-		online, onlineErr := queryStandaloneOnlineIPs(ctx, a.cfg.StatsAddr, users)
-		if onlineErr != nil {
-			log.Printf("query standalone online IPs for device policy: %v", onlineErr)
-		}
-		if err := a.pushStandaloneUserPolicies(users, online, onlineErr == nil); err != nil {
-			log.Printf("sync standalone speed/device limits: %v", err)
-		}
+	online, onlineErr := queryStandaloneOnlineIPs(ctx, a.cfg.StatsAddr, users)
+	if onlineErr != nil { log.Printf("query standalone online IPs: %v", onlineErr) }
+	policyErr := onlineErr
+	if err := a.pushStandaloneUserPolicies(users, online, onlineErr == nil); err != nil {
+		log.Printf("sync standalone speed/device limits: %v", err)
+		if policyErr == nil { policyErr = err } else { policyErr = errors.Join(policyErr, err) }
 	}
-	// Expiry/quota state is reflected in the generated config immediately.
-	if a.localStore.Snapshot().PolicyApplyPending {
-		if a.localStore.Snapshot().Node == nil {
-			if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return err }
-			return nil
-		}
-		if err := a.applyStandalonePolicyConfig(); err != nil { return fmt.Errorf("apply expiry/quota suspension: %w", err) }
-		if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return fmt.Errorf("clear policy apply marker: %w", err) }
+	if err := a.recordStandalonePolicySync(policyErr, time.Now().UTC()); err != nil {
+		return fmt.Errorf("persist standalone policy sync status: %w", err)
 	}
+	if policyErr != nil { return fmt.Errorf("standalone policy RPC sync: %w", policyErr) }
 	return nil
+}
+
+// recordStandalonePolicySync stores the last successful sync time and the
+// current error separately so the panel never presents a failed attempt as a
+// successful policy refresh.
+func (a *Adapter) recordStandalonePolicySync(syncErr error, now time.Time) error {
+	if a.localStore == nil { return errors.New("local store is not initialized") }
+	message := ""
+	if syncErr != nil {
+		message = syncErr.Error()
+		if len(message) > 1024 { message = message[:1024] }
+	}
+	return a.localStore.Update(func(data *LocalStoreData) error {
+		data.PolicySyncError = message
+		if syncErr == nil { data.PolicySyncUpdatedAt = now }
+		return nil
+	})
 }
 
 func queryStandaloneOnlineIPs(ctx context.Context, addr string, users []User) (map[string][]string, error) {
