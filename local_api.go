@@ -41,23 +41,25 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			var node LocalNodeConfig
 			if err := decodeLocalJSON(w, r, &node); err != nil { localAPIError(w, http.StatusBadRequest, err); return }
 			now := time.Now().UTC()
-			old := a.localStore.Snapshot()
-			if old.Node != nil { node.ID = old.Node.ID; node.CreatedAt = old.Node.CreatedAt } else {
-				if node.ID == "" { node.ID = "local-" + strconv.FormatInt(now.UnixNano(), 10) }
-				node.CreatedAt = now
-			}
 			node.Name = strings.TrimSpace(node.Name)
 			node.Protocol = strings.ToLower(strings.TrimSpace(node.Protocol))
 			node.Transport = strings.ToLower(strings.TrimSpace(node.Transport))
 			node.TLSMode = strings.ToLower(strings.TrimSpace(node.TLSMode))
 			if node.Listen == "" { node.Listen = "::" }
 			node.UpdatedAt = now
-			if old.Node != nil {
-				node.TLSSettings = restoreLocalSettings(node.TLSSettings, old.Node.TLSSettings)
-				node.TransportSettings = restoreLocalSettings(node.TransportSettings, old.Node.TransportSettings)
-			}
-			old.Node = &node
-			if err := a.localStore.Replace(old); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+			if err := a.localStore.Update(func(data *LocalStoreData) error {
+				if data.Node != nil {
+					node.ID = data.Node.ID
+					node.CreatedAt = data.Node.CreatedAt
+					node.TLSSettings = restoreLocalSettings(node.TLSSettings, data.Node.TLSSettings)
+					node.TransportSettings = restoreLocalSettings(node.TransportSettings, data.Node.TransportSettings)
+				} else {
+					node.ID = "local-" + strconv.FormatInt(now.UnixNano(), 10)
+					node.CreatedAt = now
+				}
+				data.Node = &node
+				return nil
+			}); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
 			node.TLSSettings = redactLocalSettings(node.TLSSettings)
 			node.TransportSettings = redactLocalSettings(node.TransportSettings)
 			writeJSON(w, map[string]any{"ok": true, "node": node})
@@ -78,12 +80,15 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			if input.Name == "" || len(input.Name) > 128 { localAPIError(w, http.StatusUnprocessableEntity, errors.New("name must contain 1-128 characters")); return }
 			if input.QuotaBytes < 0 || input.SpeedLimit < 0 || input.DeviceLimit < 0 { localAPIError(w, http.StatusUnprocessableEntity, errors.New("limits must not be negative")); return }
 			uuid, err := newLocalUUID(); if err != nil { localAPIError(w, http.StatusInternalServerError, err); return }
-			data := a.localStore.Snapshot()
 			enabled := true; if input.Enabled != nil { enabled = *input.Enabled }
-			user := LocalUser{ID:data.NextUserID, Name:input.Name, UUID:uuid, Enabled:enabled, ExpiresAt:input.ExpiresAt, QuotaBytes:input.QuotaBytes, SpeedLimit:input.SpeedLimit, DeviceLimit:input.DeviceLimit, CreatedAt:time.Now().UTC(), UpdatedAt:time.Now().UTC()}
-			data.NextUserID++
-			data.Users = append(data.Users, user)
-			if err := a.localStore.Replace(data); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+			now := time.Now().UTC()
+			var user LocalUser
+			if err := a.localStore.Update(func(data *LocalStoreData) error {
+				user = LocalUser{ID:data.NextUserID, Name:input.Name, UUID:uuid, Enabled:enabled, ExpiresAt:input.ExpiresAt, QuotaBytes:input.QuotaBytes, SpeedLimit:input.SpeedLimit, DeviceLimit:input.DeviceLimit, CreatedAt:now, UpdatedAt:now}
+				data.NextUserID++
+				data.Users = append(data.Users, user)
+				return nil
+			}); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
 			writeJSONStatus(w, http.StatusCreated, map[string]any{"ok":true, "user":maskedLocalUser(user), "credential":uuid})
 		default: methodNotAllowed(w)
 		}
@@ -97,34 +102,51 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		if len(parts)==2 && parts[1] == "rotate-credential" {
 			if r.Method != http.MethodPost { methodNotAllowed(w); return }
 			uuid, err := newLocalUUID(); if err != nil { localAPIError(w,500,err); return }
-			data:=a.localStore.Snapshot(); found:=false
-			for i:=range data.Users { if data.Users[i].ID==id { data.Users[i].UUID=uuid; data.Users[i].UpdatedAt=time.Now().UTC(); found=true; break } }
-			if !found { http.NotFound(w,r); return }
-			if err:=a.localStore.Replace(data); err!=nil { localAPIError(w,500,err); return }
+			found := false
+			err = a.localStore.Update(func(data *LocalStoreData) error {
+				for i:=range data.Users { if data.Users[i].ID==id { data.Users[i].UUID=uuid; data.Users[i].UpdatedAt=time.Now().UTC(); found=true; return nil } }
+				return errors.New("local user not found")
+			})
+			if err != nil {
+				if !found { http.NotFound(w,r) } else { localAPIError(w,500,err) }
+				return
+			}
 			writeJSON(w,map[string]any{"ok":true,"credential":uuid})
 			return
 		}
 		if len(parts)!=1 { http.NotFound(w,r); return }
-		data:=a.localStore.Snapshot(); index:=-1
-		for i:=range data.Users { if data.Users[i].ID==id { index=i; break } }
-		if index<0 { http.NotFound(w,r); return }
 		switch r.Method {
 		case http.MethodPut:
 			var input struct { Name *string `json:"name"`; Enabled *bool `json:"enabled"`; ExpiresAt **time.Time `json:"expires_at"`; QuotaBytes *int64 `json:"quota_bytes"`; SpeedLimit *int64 `json:"speed_limit_mbps"`; DeviceLimit *int `json:"device_limit"` }
 			if err:=decodeLocalJSON(w,r,&input); err!=nil { localAPIError(w,400,err); return }
-			u:=&data.Users[index]
-			if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name) }
-			if input.Enabled!=nil { u.Enabled=*input.Enabled }
-			if input.ExpiresAt!=nil { u.ExpiresAt=*input.ExpiresAt }
-			if input.QuotaBytes!=nil { u.QuotaBytes=*input.QuotaBytes }
-			if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit }
-			if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit }
-			u.UpdatedAt=time.Now().UTC()
-			if err:=a.localStore.Replace(data); err!=nil { localAPIError(w,422,err); return }
-			writeJSON(w,map[string]any{"ok":true,"user":maskedLocalUser(*u)})
+			var updated LocalUser
+			found := false
+			err := a.localStore.Update(func(data *LocalStoreData) error {
+				for i:=range data.Users { if data.Users[i].ID==id {
+					u:=&data.Users[i]
+					if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name) }
+					if input.Enabled!=nil { u.Enabled=*input.Enabled }
+					if input.ExpiresAt!=nil { u.ExpiresAt=*input.ExpiresAt }
+					if input.QuotaBytes!=nil { u.QuotaBytes=*input.QuotaBytes }
+					if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit }
+					if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit }
+					u.UpdatedAt=time.Now().UTC()
+					updated=*u; found=true; return nil
+				} }
+				return errors.New("local user not found")
+			})
+			if err!=nil { if !found { http.NotFound(w,r) } else { localAPIError(w,422,err) }; return }
+			writeJSON(w,map[string]any{"ok":true,"user":maskedLocalUser(updated)})
 		case http.MethodDelete:
-			data.Users=append(data.Users[:index],data.Users[index+1:]...)
-			if err:=a.localStore.Replace(data); err!=nil { localAPIError(w,500,err); return }
+			found := false
+			err := a.localStore.Update(func(data *LocalStoreData) error {
+				for i:=range data.Users { if data.Users[i].ID==id {
+					data.Users=append(data.Users[:i],data.Users[i+1:]...)
+					found=true; return nil
+				} }
+				return errors.New("local user not found")
+			})
+			if err!=nil { if !found { http.NotFound(w,r) } else { localAPIError(w,500,err) }; return }
 			writeJSON(w,map[string]any{"ok":true})
 		default: methodNotAllowed(w)
 		}
