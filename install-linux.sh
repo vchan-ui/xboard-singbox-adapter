@@ -24,10 +24,17 @@ if [[ "$VERSION" == "latest" ]]; then URL="https://github.com/${REPO}/releases/l
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-log "下载 ${VERSION} / ${TARGET}"
-curl -fL --retry 3 --connect-timeout 15 "$URL" -o "$TMP/package.tar.gz"
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$INSTALL_DIR"
-tar -xzf "$TMP/package.tar.gz" -C "$INSTALL_DIR"
+if [[ -x "$SOURCE_DIR/xboard-adapter" && -x "$SOURCE_DIR/sing-box" ]]; then
+  log "检测到本地构建包，使用当前目录中的二进制文件"
+  install -m 0755 "$SOURCE_DIR/xboard-adapter" "$INSTALL_DIR/xboard-adapter"
+  install -m 0755 "$SOURCE_DIR/sing-box" "$INSTALL_DIR/sing-box"
+else
+  log "下载 ${VERSION} / ${TARGET}"
+  curl -fL --retry 3 --connect-timeout 15 "$URL" -o "$TMP/package.tar.gz"
+  tar -xzf "$TMP/package.tar.gz" -C "$INSTALL_DIR"
+fi
 chmod 0755 "$INSTALL_DIR/xboard-adapter" "$INSTALL_DIR/sing-box"
 mkdir -p "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/config"
 chmod 0700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs"
