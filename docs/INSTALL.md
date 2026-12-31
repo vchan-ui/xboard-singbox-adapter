@@ -76,6 +76,14 @@ Compose 配置使用 host 网络模式；Web UI 默认绑定 `127.0.0.1:9090`。
 
 **版本提醒：**安装脚本当前从 `main` 分支获取源码；它不会自动安装本对话所用的开发分支。要测试开发分支功能，需先切换到对应分支并核对 Compose 文件、Core commit pin 与配置，不要把 main 分支安装结果视为开发分支构建。
 
+## 开发分支、CI 与真实部署边界
+
+当前仓库的开发分支为 `feature/unified-xboard-completion`。截至 2026-12-31，该分支对应 GitHub Actions Run [#314](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52886183694) 已通过以下自动化检查：Windows 安装脚本校验、Docker Compose 构建与运行冒烟测试、Linux amd64 / arm64 构建、Windows amd64 构建，以及 Web UI 部署助手的模拟集成测试。
+
+**CI 通过不等于 VPS 或生产环境验收通过。**在真实 VPS 上仍须验证系统依赖、systemd / Docker 行为、Nginx 与证书续期、实际 Web UI 登录、Xboard UniProxy API 兼容性、各协议握手、流量入账、用户限速、设备数量限制、断线重连和长期运行。详细步骤以 [平台测试文档](TESTING.md) 为准。
+
+当前开发分支尚未作为新版本发布：不要用 v0.5.0 Release 安装包推断开发分支功能已经包含在发行版中。本次 CI 的 Release job 为跳过状态；未创建新 Tag、未发布新 Release、未合并主分支。需要测试开发分支时，应从对应分支获取源码，并核对其 Adapter 与 sing-box Core 固定版本关系。
+
 ## 配置和安全
 
 - .env 保存面板 Token，Linux 权限为 0600；Windows ACL 限制到当前用户和 SYSTEM。仍应把安装目录视为敏感目录。
