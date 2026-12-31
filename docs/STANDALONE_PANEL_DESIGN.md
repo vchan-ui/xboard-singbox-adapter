@@ -119,7 +119,7 @@ Implemented:
 - `CheckStandaloneConfig` runs the configured `SINGBOX_BIN check -c <private-temp-config>` with a 20-second timeout. The generated config is written to a mode-0600 temporary file inside a mode-0700 directory and removed after validation.
 - `GET /api/local/config/validate` generates the current local config and runs the real Core checker. It returns success only after the process exits successfully; it never writes the active config, applies configuration, or restarts the service.
 - Capabilities now report `config_validation: true`; the node form exposes an explicit “sing-box 校验” action and distinguishes check from preview/apply.
-- CI runs the generated-config integration test after building the pinned `vchan-ui/sing-box` commit `40183dd001a07a1556ecd4994e1c2c5b87f917de`. The test matrix covers VLESS, VMess and Trojan over TCP, WebSocket, gRPC and HTTPUpgrade, plus SOCKS/TCP, TLS certificate configuration and VLESS Reality over TCP.
+- CI runs the generated-config integration test after building the pinned `vchan-ui/sing-box` commit `40183dd001a07a1556ecd4994e1c2c5b87f917de`. The test matrix covers the HTTP validation endpoint plus VLESS, VMess and Trojan over TCP, WebSocket, gRPC and HTTPUpgrade, SOCKS/TCP, TLS certificate configuration, VLESS Reality over TCP, and rejection of malformed JSON.
 
 Current boundary:
 - GitHub Actions run #392 passed the pinned-Core integration matrix and the full Linux amd64, Linux arm64, Windows amd64 and Docker Compose smoke matrix. Release was skipped as intended.
@@ -133,5 +133,5 @@ Current boundary:
 - Node save persists definitions; config generation, redacted preview and pinned-Core validation are implemented. Config installation, application, rollback and lifecycle controls remain pending.
 - `implemented_protocols` and `implemented_transports` report only generator-supported combinations, and each advertised protocol/transport combination passes the pinned-Core validation matrix.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
-- Latest validation commit `8308e611f41ca364a69b28974974e60c1776ac96` passed GitHub Actions run [#392](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52923804964): pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
+- Latest validation commit `5b5477a81c8bfaad29bb0ed35ba6657f0e0e5141` passed GitHub Actions run [#396](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52924600710): pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
