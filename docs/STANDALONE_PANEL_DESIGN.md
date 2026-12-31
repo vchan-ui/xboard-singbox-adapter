@@ -236,4 +236,12 @@ Current boundary:
 - If the managed child cannot be stopped, keep the pending marker and return an operational error for retry/visibility. External systemd-managed Core processes remain untouched.
 - Policy sync error messages are truncated without breaking UTF-8.
 - Added regression tests for disabled-node pending cleanup and UTF-8-safe error truncation.
-- Full CI validation is pending; no VPS deployment, Xboard connection or Release is performed.
+- CI validation initially exposed a test-fixture validation error (the disabled-node fixture omitted its required display name); a corrected fixture is committed and its rerun is pending. No VPS deployment, Xboard connection or Release is performed.
+
+
+### Stage 4.5.6 — policy lifecycle recovery regression coverage (implementation added; CI pending)
+
+- Added a persistence/restart regression test that reopens the local store between traffic samples and confirms the persisted Core counter checkpoint prevents double-accounting after a Core/adapter restart.
+- Added a failed automatic policy-apply test using an unavailable Core binary and verifies that the pending marker remains set for retry rather than being cleared on validation failure.
+- These tests complement the existing quota/expiry accounting and transactional config apply/rollback tests. They do not yet simulate a full production VPS process crash/recovery cycle.
+- CI validation is pending. No VPS deployment, Xboard connection or Release is performed.
