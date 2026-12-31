@@ -90,12 +90,14 @@ func applyConfigTransaction(configPath, backupPath string, candidate []byte, act
 	}
 	if hadPrevious {
 		if err := atomicWriteFile(backupPath, previous, 0600); err != nil {
+			_ = restoreOptionalFile(backupPath, oldBackup, hadOldBackup)
 			return fmt.Errorf("save rollback config: %w", err)
 		}
 	}
 	if err := atomicWriteFile(configPath, candidate, 0600); err != nil {
-		_ = restoreOptionalFile(backupPath, oldBackup, hadOldBackup)
-		return err
+		restoreErr := restoreOptionalFile(configPath, previous, hadPrevious)
+		backupErr := restoreOptionalFile(backupPath, oldBackup, hadOldBackup)
+		return errors.Join(err, restoreErr, backupErr)
 	}
 	if activate == nil {
 		return nil
@@ -130,16 +132,19 @@ func rollbackConfigTransaction(configPath, backupPath string, activate, reactiva
 		return errors.New("no rollback config is available")
 	}
 	if err := atomicWriteFile(configPath, backup, 0600); err != nil {
-		return fmt.Errorf("install rollback config: %w", err)
+		restoreErr := restoreOptionalFile(configPath, active, hadActive)
+		return errors.Join(fmt.Errorf("install rollback config: %w", err), restoreErr)
 	}
 	if hadActive {
 		if err := atomicWriteFile(backupPath, active, 0600); err != nil {
-			_ = restoreOptionalFile(configPath, active, hadActive)
-			return fmt.Errorf("preserve current config before rollback: %w", err)
+			restoreErr := restoreOptionalFile(configPath, active, hadActive)
+			backupErr := restoreOptionalFile(backupPath, backup, hadBackup)
+			return errors.Join(fmt.Errorf("preserve current config before rollback: %w", err), restoreErr, backupErr)
 		}
 	} else if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_ = restoreOptionalFile(configPath, active, hadActive)
-		return fmt.Errorf("remove consumed rollback config: %w", err)
+		restoreErr := restoreOptionalFile(configPath, active, hadActive)
+		backupErr := restoreOptionalFile(backupPath, backup, hadBackup)
+		return errors.Join(fmt.Errorf("remove consumed rollback config: %w", err), restoreErr, backupErr)
 	}
 	if activate == nil {
 		return nil
