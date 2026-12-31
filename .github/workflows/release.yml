@@ -76,13 +76,13 @@ jobs:
           go build -tags with_v2ray_api -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
 
       - name: Validate generated standalone configs with pinned sing-box
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         env:
-          SINGBOX_BIN: ${{ github.workspace }}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}
-        run: |
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            echo "Core config validation is covered by Linux builds; Windows cross-build artifact is validated by compile and packaging."
-          else
-            go test -run '^TestStandaloneGeneratedConfigsPassPinnedSingBoxCheck        if: matrix.goos == 'linux'
+          SINGBOX_BIN: ${{ github.workspace }}/dist/${{ matrix.target }}/sing-box
+        run: go test -run '^TestStandaloneGeneratedConfigsPassPinnedSingBoxCheck$' -v .
+
+      - name: Validate Linux deployment scripts
+        if: matrix.goos == 'linux'
         run: |
           bash -n install-linux.sh
           bash -n deploy/configure-webui.sh
