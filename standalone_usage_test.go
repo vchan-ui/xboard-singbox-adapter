@@ -221,3 +221,12 @@ func TestStandalonePolicyApplyFailureKeepsPendingMarker(t *testing.T) {
 	if err := adapter.syncStandalonePolicies(t.Context()); err == nil { t.Fatal("expected config validation failure") }
 	if !store.Snapshot().PolicyApplyPending { t.Fatal("failed automatic policy apply cleared the pending marker") }
 }
+
+
+func TestStandaloneRestartBackoffIsBounded(t *testing.T) {
+	if got := standaloneRestartDelay(0); got != 10*time.Second { t.Fatalf("first retry delay = %s", got) }
+	if got := standaloneRestartDelay(1); got != 10*time.Second { t.Fatalf("second retry delay = %s", got) }
+	if got := standaloneRestartDelay(2); got != 20*time.Second { t.Fatalf("third retry delay = %s", got) }
+	if got := standaloneRestartDelay(3); got != 40*time.Second { t.Fatalf("fourth retry delay = %s", got) }
+	if got := standaloneRestartDelay(100); got != 5*time.Minute { t.Fatalf("retry delay did not cap at five minutes: %s", got) }
+}
