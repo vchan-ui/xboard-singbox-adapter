@@ -54,6 +54,8 @@ SINGBOX_STATS_ADDR=127.0.0.1:10085
 STATE_PATH=$INSTALL_DIR/state/state.json
 POLL_SECONDS=60
 WEB_ADDR=127.0.0.1:9090
+WEB_TLS_CERT_FILE=
+WEB_TLS_KEY_FILE=
 TLS_CERT_FILE=$INSTALL_DIR/certs/fullchain.pem
 TLS_KEY_FILE=$INSTALL_DIR/certs/privkey.pem
 ENV
@@ -98,5 +100,5 @@ printf '\n管理命令：\n'
 printf '  查看日志：journalctl -u %s -f\n' "$SERVICE"
 printf '  重启服务：systemctl restart %s\n' "$SERVICE"
 printf '  停止服务：systemctl stop %s\n' "$SERVICE"
-printf '  Web UI（仅本机）：http://127.0.0.1:9090\n'
+printf '  Web UI 默认仅本机访问；远程请配置 HTTPS 与认证（详见安装指南）\n'
 printf '\nTLS 节点请将证书放入 %s/certs/。首次部署请使用独立测试节点。\n' "$INSTALL_DIR"
