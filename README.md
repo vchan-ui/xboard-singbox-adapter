@@ -19,6 +19,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 - 调用 Xboard UniProxy `config` 和 `user` API，读取当前节点配置及用户（仅 `XBOARD_ENABLED=true` 时）。
 - **独立 WebUI 模式**：设置 `XBOARD_ENABLED=false` 后无需 Xboard 地址、Token 或 Node ID；只启动 WebUI，不执行面板同步。
 - 根据节点类型生成 sing-box inbound 配置。
+- **独立模式 Core 进程恢复（开发分支）**：后台 worker 检测 Adapter 自己管理的 sing-box 子进程意外退出，在节点仍启用且未被手动停止时自动重启；连续启动失败采用 10 秒起步、最高 5 分钟的指数退避。不会接管或重启外部 systemd 管理的 Core。
 - 先运行 `sing-box check` 校验候选配置，再替换配置并启动 / 重启 sing-box。
 - 启用 sing-box V2Ray API 用户级统计，并将 UUID 对应到 Xboard 用户 ID。
 - 可选连接 Xboard NodeWorker WebSocket：独立配置 WS URL / 面板 `server_token`，完成节点认证、`ping`/`pong`、全局 `sync.devices` 快照接收、`request.devices` 请求及本节点 `report.devices` 上报；断线自动重连；检测到已认证会话断开时，Adapter 会立即通知 Core 将设备快照标记为过期，Core 在收到新快照前 fail-open。
@@ -45,6 +46,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 | VPS 实际安装、HTTPS 域名访问 | **待实测** |
 | 真实 Cedar/Xboard 节点连接及流量入账 | **待实测** |
 | 多 VPS 设备限制、TCP/UDP/TUN 实测速率 | **待实测** |
+| 独立模式 Core 意外退出自动恢复 | **代码已接入；CI 验证中，VPS 长期运行待实测** |
 | 长期运行、断线恢复及生产稳定性 | **待实测** |
 
 Run #314：[#52886183694](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52886183694)。本次仅记录 CI 自动化验收，不代表发布版本。请勿将 v0.5.0 Release 与当前开发分支功能混为一谈。
