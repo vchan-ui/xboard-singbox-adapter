@@ -27,6 +27,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			"implemented_combinations": map[string][]string{"vless": {"tcp", "ws", "grpc", "httpupgrade"}, "vmess": {"tcp", "ws", "grpc", "httpupgrade"}, "trojan": {"tcp", "ws", "grpc", "httpupgrade"}, "socks": {"tcp"}},
 			"config_generation": true,
 			"config_preview": true,
+			"config_validation": true,
 			"config_apply": false,
 		})
 	})
@@ -85,6 +86,18 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		if err := json.Unmarshal(raw, &preview); err != nil { localAPIError(w, http.StatusInternalServerError, err); return }
 		redactGeneratedConfig(preview)
 		writeJSON(w, map[string]any{"config": preview, "applied": false})
+	})
+	mux.HandleFunc("/api/local/config/validate", func(w http.ResponseWriter, r *http.Request) {
+		if a.cfg.XboardEnabled { localModeRequired(w); return }
+		if r.Method != http.MethodGet { methodNotAllowed(w); return }
+		data := a.localStore.Snapshot()
+		raw, err := GenerateStandaloneConfig(data, a.cfg.StatsAddr)
+		if err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
+		if err := CheckStandaloneConfig(r.Context(), a.cfg.SingBoxBin, raw); err != nil {
+			localAPIError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		writeJSON(w, map[string]any{"valid": true, "checked": true, "applied": false, "core": "configured sing-box binary"})
 	})
 	mux.HandleFunc("/api/local/users", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
