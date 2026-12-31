@@ -206,3 +206,35 @@ func TestBuildAlivePayloadClearsDisconnectedKnownUsers(t *testing.T) {
 		t.Fatalf("buildAlivePayload() = %#v, want %#v", got, want)
 	}
 }
+
+func TestLoadSettingsStandaloneWithoutXboardCredentials(t *testing.T) {
+	t.Setenv("XBOARD_ENABLED", "false")
+	t.Setenv("XBOARD_BASE_URL", "")
+	t.Setenv("XBOARD_SERVER_TOKEN", "")
+	t.Setenv("XBOARD_NODE_ID", "")
+	t.Setenv("XBOARD_NODE_TYPE", "")
+	t.Setenv("XBOARD_WS_URL", "")
+	t.Setenv("XBOARD_WS_TOKEN", "")
+	t.Setenv("SINGBOX_STATS_ADDR", "127.0.0.1:10085")
+
+	cfg, err := loadSettings()
+	if err != nil {
+		t.Fatalf("standalone settings should load without Xboard credentials: %v", err)
+	}
+	if cfg.XboardEnabled {
+		t.Fatal("Xboard integration must be disabled")
+	}
+}
+
+func TestLoadSettingsXboardModeStillRequiresCredentials(t *testing.T) {
+	t.Setenv("XBOARD_ENABLED", "true")
+	t.Setenv("XBOARD_BASE_URL", "")
+	t.Setenv("XBOARD_SERVER_TOKEN", "")
+	t.Setenv("XBOARD_NODE_ID", "")
+	t.Setenv("XBOARD_NODE_TYPE", "")
+	t.Setenv("SINGBOX_STATS_ADDR", "127.0.0.1:10085")
+
+	if _, err := loadSettings(); err == nil {
+		t.Fatal("Xboard mode must continue requiring panel credentials")
+	}
+}
