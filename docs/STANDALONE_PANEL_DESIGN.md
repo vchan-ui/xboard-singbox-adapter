@@ -186,7 +186,7 @@ Validation boundary:
 - Policy sync error text is truncated at a valid UTF-8 boundary.
 
 Validation boundary:
-- Persistence/recovery, disabled-node safety handling, UTF-8-safe error truncation and API exposure tests pass in GitHub Actions run #461.
+- Persistence/recovery and API exposure passed in GitHub Actions run #459. The additional disabled-node safety and UTF-8 truncation regression tests are being validated in runs #461–#462.
 - This is operational visibility, not a guarantee of globally atomic device admission across multiple Core instances.
 - No VPS deployment, Xboard connection, or Release is performed.
 
