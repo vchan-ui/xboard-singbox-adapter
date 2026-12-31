@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"embed"
 	"io/fs"
 	"encoding/json"
@@ -56,9 +57,6 @@ func startWeb(a *Adapter) error {
 	if err := validateWebConfig(addr, user, pass, certFile, keyFile); err != nil {
 		return err
 	}
-	_, _, err := net.SplitHostPort(addr)
-	if err != nil { return err }
-
 	webFS, err := fs.Sub(webAssets, "web")
 	if err != nil { return err }
 	mux := http.NewServeMux()
@@ -173,10 +171,15 @@ func startWeb(a *Adapter) error {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	listener, err := net.Listen("tcp", addr)
-	if err != nil { return fmt.Errorf("listen for Web UI failed: %w", err) }
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5*time.Second}
 	useTLS := certFile != "" && keyFile != ""
+	if useTLS {
+		if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+			return fmt.Errorf("load Web UI TLS certificate/key: %w", err)
+		}
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil { return errors.New("failed to bind Web UI listener; verify WEB_ADDR and port availability") }
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5*time.Second}
 	if useTLS {
 		log.Printf("Web UI HTTPS listener started")
 	} else {
