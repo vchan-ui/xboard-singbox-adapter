@@ -108,7 +108,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		if !input.Confirm { localAPIError(w, http.StatusUnprocessableEntity, errors.New("explicit confirmation is required")); return }
 		applied, err := a.applyStandaloneConfig()
 		if err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
-		writeJSON(w, map[string]any{"ok": true, "applied": applied, "running": a.isSingBoxRunning(), "rollback_available": true})
+		writeJSON(w, map[string]any{"ok": true, "applied": applied, "running": a.isSingBoxRunning(), "rollback_available": a.standaloneRollbackAvailable()})
 	})
 	mux.HandleFunc("/api/local/config/rollback", func(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.XboardEnabled { localModeRequired(w); return }
