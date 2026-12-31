@@ -67,17 +67,14 @@ func GenerateStandaloneConfig(data LocalStoreData, statsAddr string) ([]byte, er
 		"type": node.Protocol, "tag": "standalone-in", "listen": node.Listen,
 		"listen_port": node.ListenPort, "users": users,
 	}
+	if err := rejectUnknownKeys(node.Options, "flow"); err != nil { return nil, fmt.Errorf("node options: %w", err) }
+	if node.Protocol == "socks" && node.Transport != "tcp" { return nil, errors.New("SOCKS transport must be TCP") }
+	if node.TLSMode == "reality" && node.Transport != "tcp" { return nil, errors.New("Reality is supported only with VLESS over TCP in this generator") }
 	if err := applyStandaloneTransport(inbound, node); err != nil {
 		return nil, err
 	}
 	if err := applyStandaloneTLS(inbound, node); err != nil {
 		return nil, err
-	}
-	if node.Protocol == "socks" && node.Transport != "tcp" {
-		return nil, errors.New("SOCKS transport must be TCP")
-	}
-	if node.TLSMode == "reality" && node.Transport != "tcp" {
-		return nil, errors.New("Reality is supported only with VLESS over TCP in this generator")
 	}
 	if node.Protocol == "socks" && node.TLSMode != "none" {
 		return nil, errors.New("SOCKS inbound TLS is not supported")
@@ -112,6 +109,7 @@ func applyStandaloneTransport(inbound map[string]any, node *LocalNodeConfig) err
 	}
 	switch node.Transport {
 	case "ws":
+		if err := rejectUnknownKeys(settings, "path", "headers"); err != nil { return fmt.Errorf("WebSocket settings: %w", err) }
 		transport := map[string]any{"type": "ws"}
 		if path := optionString(settings, "path"); path != "" {
 			transport["path"] = path
@@ -121,12 +119,14 @@ func applyStandaloneTransport(inbound map[string]any, node *LocalNodeConfig) err
 		}
 		inbound["transport"] = transport
 	case "grpc":
+		if err := rejectUnknownKeys(settings, "service_name"); err != nil { return fmt.Errorf("gRPC settings: %w", err) }
 		transport := map[string]any{"type": "grpc"}
 		if name := optionString(settings, "service_name"); name != "" {
 			transport["service_name"] = name
 		}
 		inbound["transport"] = transport
 	case "httpupgrade":
+		if err := rejectUnknownKeys(settings, "path"); err != nil { return fmt.Errorf("HTTPUpgrade settings: %w", err) }
 		transport := map[string]any{"type": "httpupgrade"}
 		if path := optionString(settings, "path"); path != "" {
 			transport["path"] = path
@@ -141,11 +141,13 @@ func applyStandaloneTransport(inbound map[string]any, node *LocalNodeConfig) err
 func applyStandaloneTLS(inbound map[string]any, node *LocalNodeConfig) error {
 	switch node.TLSMode {
 	case "none":
+		if len(node.TLSSettings) > 0 { return errors.New("TLS settings must be empty when tls_mode is none") }
 		return nil
 	case "tls":
 		if node.Protocol == "socks" || node.Protocol == "shadowsocks" {
 			return fmt.Errorf("%s does not support this TLS configuration", node.Protocol)
 		}
+		if err := rejectUnknownKeys(node.TLSSettings, "server_name", "certificate_path", "key_path"); err != nil { return fmt.Errorf("TLS settings: %w", err) }
 		serverName := optionString(node.TLSSettings, "server_name")
 		cert := optionString(node.TLSSettings, "certificate_path")
 		key := optionString(node.TLSSettings, "key_path")
@@ -162,6 +164,7 @@ func applyStandaloneTLS(inbound map[string]any, node *LocalNodeConfig) error {
 			return errors.New("Reality is supported only for VLESS")
 		}
 		settings := node.TLSSettings
+		if err := rejectUnknownKeys(settings, "private_key", "server_name", "handshake_server", "handshake_port", "short_id"); err != nil { return fmt.Errorf("Reality settings: %w", err) }
 		privateKey := optionString(settings, "private_key")
 		serverName := optionString(settings, "server_name")
 		handshakeServer := optionString(settings, "handshake_server")
@@ -201,4 +204,13 @@ func optionInt(values map[string]any, key string) int {
 		return int(n)
 	default: return 0
 	}
+}
+
+func rejectUnknownKeys(values map[string]any, allowed ...string) error {
+	allow := make(map[string]struct{}, len(allowed))
+	for _, key := range allowed { allow[key] = struct{}{} }
+	for key := range values {
+		if _, ok := allow[key]; !ok { return fmt.Errorf("unsupported field %q", key) }
+	}
+	return nil
 }
