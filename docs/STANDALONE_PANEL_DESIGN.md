@@ -2,7 +2,7 @@
 
 ## Status
 
-This document defines the implementation boundary for the standalone management mode. It does not claim that the features below are implemented. The current standalone mode serves the embedded dashboard, status, traffic, and logs; it intentionally disables Xboard sync/start/restart actions and has no local node or user configuration store.
+This document defines the implementation boundary for the standalone management mode. It does not claim that the features below are implemented. The standalone mode has a versioned local store, local CRUD APIs, and an initial embedded node/user management UI. Node definitions are persisted only; sing-box config generation and application are not implemented yet.
 
 ## Goals
 
