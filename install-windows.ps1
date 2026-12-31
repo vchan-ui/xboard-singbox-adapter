@@ -50,6 +50,8 @@ if (-not (Test-Path $EnvFile)) {
     "STATE_PATH=$InstallDir\state\state.json",
     "POLL_SECONDS=60",
     "WEB_ADDR=127.0.0.1:9090",
+    "WEB_TLS_CERT_FILE=",
+    "WEB_TLS_KEY_FILE=",
     "TLS_CERT_FILE=$InstallDir\certs\fullchain.pem",
     "TLS_KEY_FILE=$InstallDir\certs\privkey.pem"
   )
@@ -83,7 +85,7 @@ $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -WindowStyle
 Start-Sleep -Seconds 2
 if ($p.HasExited) { throw "Adapter 启动失败，请检查配置和系统日志。" }
 Write-Host "Adapter 已启动，PID：$($p.Id)"
-Write-Host "Web UI：http://127.0.0.1:9090"
+Write-Host "Web UI 默认仅本机访问；远程请配置 HTTPS 与认证（详见 README）"
 '@ | Set-Content -Path $LaunchScript -Encoding UTF8
 @"
 @echo off
@@ -96,6 +98,6 @@ powershell.exe -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri ht
 taskkill /IM xboard-adapter.exe /T /F
 "@ | Set-Content -Path $StopScript -Encoding ASCII
 & $LaunchScript
-Write-Host "安装完成。Web UI: http://127.0.0.1:9090" -ForegroundColor Green
+Write-Host "安装完成。Web UI 默认仅本机访问；远程请配置 HTTPS 与认证。" -ForegroundColor Green
 Write-Host "启动：$StartScript  停止：$StopScript"
 Write-Host "TLS 节点请将证书放入 $InstallDir\certs。首次请仅使用测试节点。"
