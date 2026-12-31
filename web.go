@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/tls"
 	"embed"
 	"io/fs"
 	"encoding/json"
@@ -52,9 +51,7 @@ var dashboardLogs = &logRing{}
 func startWeb(a *Adapter) error {
 	addr := strings.TrimSpace(env("WEB_ADDR", "127.0.0.1:9090"))
 	user, pass := os.Getenv("WEB_USERNAME"), os.Getenv("WEB_PASSWORD")
-	certFile := strings.TrimSpace(os.Getenv("WEB_TLS_CERT_FILE"))
-	keyFile := strings.TrimSpace(os.Getenv("WEB_TLS_KEY_FILE"))
-	if err := validateWebConfig(addr, user, pass, certFile, keyFile); err != nil {
+	if err := validateWebConfig(addr, user, pass); err != nil {
 		return err
 	}
 	webFS, err := fs.Sub(webAssets, "web")
@@ -171,48 +168,27 @@ func startWeb(a *Adapter) error {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	useTLS := certFile != "" && keyFile != ""
-	if useTLS {
-		if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
-			return fmt.Errorf("load Web UI TLS certificate/key: %w", err)
-		}
-	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil { return errors.New("failed to bind Web UI listener; verify WEB_ADDR and port availability") }
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5*time.Second}
-	if useTLS {
-		log.Printf("Web UI HTTPS listener started")
-	} else {
-		log.Printf("Web UI local HTTP listener started")
-	}
+	log.Printf("Web UI local HTTP listener started")
 	go func() {
-		var serveErr error
-		if useTLS {
-			serveErr = server.ServeTLS(listener, certFile, keyFile)
-		} else {
-			serveErr = server.Serve(listener)
-		}
-		if serveErr != nil && serveErr != http.ErrServerClosed {
+		if serveErr := server.Serve(listener); serveErr != nil && serveErr != http.ErrServerClosed {
 			log.Printf("Web UI stopped: %v", serveErr)
 		}
 	}()
 	return nil
 }
-func validateWebConfig(addr, user, pass, certFile, keyFile string) error {
+func validateWebConfig(addr, user, pass string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil { return fmt.Errorf("WEB_ADDR must be host:port: %w", err) }
 	ip := net.ParseIP(host)
 	isLoopback := host == "localhost" || (ip != nil && ip.IsLoopback())
-	if (certFile == "") != (keyFile == "") {
-		return errors.New("WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE must be configured together")
-	}
 	if !isLoopback {
-		if strings.TrimSpace(user) == "" || strings.TrimSpace(pass) == "" {
-			return errors.New("WEB_USERNAME and WEB_PASSWORD are required for a non-loopback Web UI bind")
-		}
-		if certFile == "" {
-			return errors.New("HTTPS is required for a non-loopback Web UI bind; configure WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE, or use a loopback bind behind an HTTPS reverse proxy")
-		}
+		return errors.New("Web UI must bind to loopback only; expose it through the VPS HTTPS reverse proxy")
+	}
+	if (strings.TrimSpace(user) == "") != (strings.TrimSpace(pass) == "") {
+		return errors.New("WEB_USERNAME and WEB_PASSWORD must be configured together")
 	}
 	return nil
 }
