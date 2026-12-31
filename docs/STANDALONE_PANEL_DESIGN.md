@@ -124,13 +124,29 @@ Implemented:
 Current boundary:
 - GitHub Actions run #392 passed the pinned-Core integration matrix and the full Linux amd64, Linux arm64, Windows amd64 and Docker Compose smoke matrix. Release was skipped as intended.
 - The API checks the binary configured by `SINGBOX_BIN`; packaged builds include the pinned Core from the commit above. Operators who replace that binary outside the package can change the checker version.
-- Config apply, atomic backup/rollback, and independent lifecycle controls are not implemented yet.
+- Stage 4.3 apply/rollback implementation is awaiting its CI verification; independent external service-manager integration is not included.
 - Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
 - Earlier generator CI runs exposed and fixed a missing model field, a duplicate test fixture name, a preview credential leak in the stats user list, and a missing uTLS build tag for Reality. The final pinned-Core matrix passes.
 
+### Stage 4.3 — transactional config apply and rollback (implementation in progress)
+
+Implemented in `standalone_apply.go`:
+- Explicitly confirmed `POST /api/local/config/apply` regenerates the saved standalone config and runs the pinned/configured Core `check` before touching the active config.
+- The active config is written with a same-directory temporary file, restrictive permissions, file sync and atomic rename. The previous active file is preserved as `SINGBOX_CONFIG_PATH.backup`.
+- Apply starts/restarts only the sing-box child process owned by this adapter. If activation fails, the active file and previous backup are restored; if the old managed process had been running, the adapter attempts to restart it with the restored config.
+- Explicitly confirmed `POST /api/local/config/rollback` validates the backup with sing-box before swapping it into place. The current config becomes the next rollback point. Failed rollback restores both files and attempts to recover the previous managed process.
+- Apply and rollback operations are serialized. Xboard mode remains blocked with HTTP 409. The UI includes explicit confirmation prompts and separate apply/rollback actions.
+- Transaction tests cover successful backup/install, failed apply recovery, first-install failure cleanup, rollback swapping, failed rollback recovery, and missing confirmation.
+
+Current boundary:
+- Full CI, including pinned-Core tests, Windows/Linux builds and Docker Compose smoke, must pass before this stage is considered complete.
+- The lifecycle controller manages only a child process started by this adapter. It does not control an external systemd-managed sing-box process. A port conflict or immediate Core exit causes the config transaction to roll back.
+- A successful CI transaction test does not prove actual VPS service recovery or client connectivity. VPS acceptance remains a later stage.
+- The backup is a single previous-version rollback point; each successful apply replaces it with the config that was active immediately beforehand.
+
 ## Current known gaps
 
-- Node save persists definitions; config generation, redacted preview and pinned-Core validation are implemented. Config installation, application, rollback and lifecycle controls remain pending.
+- Node save persists definitions; config generation, redacted preview and pinned-Core validation are implemented. Config installation, application, rollback and managed-process lifecycle controls are in Stage 4.3 validation.
 - `implemented_protocols` and `implemented_transports` report only generator-supported combinations, and each advertised protocol/transport combination passes the pinned-Core validation matrix.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
 - Latest validation commit `5b5477a81c8bfaad29bb0ed35ba6657f0e0e5141` passed GitHub Actions run [#396](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52924600710): pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
