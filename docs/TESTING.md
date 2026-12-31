@@ -2,6 +2,25 @@
 
 本文用于验证 v0.5.0 原生安装包和安装流程。CI 编译及打包成功不等于目标操作系统真实运行验收通过；仍需在 Windows / Linux 目标机器上完成安装、节点连接、流量入账和重启恢复测试。
 
+## 0. 当前自动化验收记录
+
+截至 2026-12-31，Adapter 开发分支 `feature/unified-xboard-completion` 的 [GitHub Actions Run #314](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52886183694) 已完成且结论为成功。5 个 Jobs 全部成功：
+
+| CI Job | 结果 | 覆盖范围 |
+|---|---|---|
+| Validate Windows installer script | 通过 | Windows 安装脚本语法/静态校验 |
+| Docker Compose build and runtime smoke test | 通过 | Compose 配置、镜像构建、容器启动、Web UI 健康接口、权限与状态持久化冒烟检查 |
+| Build linux-amd64 | 通过 | Adapter/Core 构建、Linux 部署脚本语法及 Web UI 部署助手集成测试、打包 |
+| Build linux-arm64 | 通过 | 同上，arm64 目标 |
+| Build windows-amd64 | 通过 | Adapter/Core 构建、安装脚本校验及打包 |
+
+**CI 能证明的范围：**指定 commit 在 GitHub Actions 环境中可构建，且上述自动化检查通过。
+
+**CI 不能证明的范围：**真实 VPS 安装与公网 HTTPS、真实 Cedar/Xboard API 兼容、各节点协议握手、真实流量入账、限速实测速率、多节点设备限制、跨节点竞态处理、断线恢复及生产长期稳定性。这些项目仍必须按本文后续步骤实测并记录证据。
+
+当前没有发布新的正式 Release：Run #314 的 Release job 为 skipped；没有新 Tag，也没有合并主分支。不要把 v0.5.0 已发布安装包当作包含当前开发分支新增功能的发行包。
+
+
 
 ## 1. 测试前提
 
@@ -38,7 +57,7 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 5. 通过 SSH 隧道打开 Web UI：`ssh -L 9090:127.0.0.1:9090 user@SERVER`。
 6. 重复节点配置拉取、连接、流量入账和重启测试。
 
-## 4. 验收记录表
+## 4. Windows / Linux 实机验收记录表
 
 | 项目 | 预期结果 | 结果 |
 |---|---|---|
@@ -52,6 +71,22 @@ Invoke-RestMethod http://127.0.0.1:9090/api/status
 | 流量回传 | 测试用户流量增量正确 | 待测 |
 | 重启恢复 | Adapter / sing-box 重启后恢复 | 待测 |
 | 安全 | Web UI 仅本机监听，凭据未泄露 | 待测 |
+
+## 4A. VPS Web UI HTTPS 与域名部署验收
+
+以下项目需要在真实 VPS 上执行；CI 的 mock 测试不能替代本节：
+
+| 项目 | 预期结果 | 结果 |
+|---|---|---|
+| DNS | 管理域名 A/AAAA 指向正确 VPS | 待测 |
+| 证书 | 证书域名匹配，证书与私钥匹配 | 待测 |
+| 内部监听 | Adapter Web UI 仅监听 `127.0.0.1:<自定义端口>` | 待测 |
+| 公网入口 | Nginx 通过 HTTPS 443 代理到本机上游，URL 不暴露内部端口 | 待测 |
+| 认证 | Web UI 登录凭据有效，未配置弱口令 | 待测 |
+| 端口暴露 | Adapter 上游端口及 Stats API 不可从公网访问 | 待测 |
+| 域名切换 | 重新运行助手后新域名生效，旧配置被替换 | 待测 |
+| 证书续期 | Certbot deploy hook 通过 `nginx -t` 后 reload Nginx | 待测 |
+| 回滚/故障处理 | 配置失败时确认 .env、Nginx 配置及服务状态 | 待测 |
 
 ## 5. 在线 IP 同步（开发分支）
 
