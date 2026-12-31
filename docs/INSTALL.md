@@ -19,7 +19,7 @@ Invoke-WebRequest "https://raw.githubusercontent.com/vchan-ui/xboard-singbox-ada
 
 脚本下载并解压 Release，交互式写入面板地址、Token、Node ID 和节点类型，创建 state / certs / config 目录并启动程序。安装目录默认为 `%LOCALAPPDATA%\XboardSingboxAdapter`。
 
-- Web UI：`http://127.0.0.1:9090`
+- Web UI 默认仅本机 HTTP：`http://127.0.0.1:9090`
 - 启动：安装目录中的 `start.bat`
 - 停止：安装目录中的 `stop.bat`
 - TLS 证书放入安装目录 `certs\fullchain.pem` 和 `certs\privkey.pem`
@@ -46,7 +46,7 @@ Web UI 默认只监听 127.0.0.1:9090。远程查看：
 ssh -L 9090:127.0.0.1:9090 user@YOUR_SERVER
 ```
 
-浏览器打开 `http://127.0.0.1:9090`。
+浏览器打开 `http://127.0.0.1:9090`。此方式仅用于本机/SSH 隧道访问。
 
 
 ## Linux Docker Compose 部署（保留的旧部署方式）
@@ -98,3 +98,15 @@ XBOARD_WS_TOKEN=面板后台的server_token
 ## 与现有 Docker 部署的关系
 
 现有 `install.sh` 仍然保留，继续用于 Docker Compose 部署。Windows 原生脚本和 Linux systemd 脚本是新增路径，不会覆盖现有 Docker 用户配置。
+
+
+## Web UI HTTPS、自定义域名与端口
+
+Web UI 默认仅监听 `127.0.0.1:9090`，不在页面或状态 API 中显示内部监听地址。远程访问可选择：
+
+1. **Adapter 直接启用 HTTPS**：DNS 将管理域名指向 VPS；证书需匹配该域名。设置 `WEB_ADDR=0.0.0.0:18443`、`WEB_USERNAME`、`WEB_PASSWORD`、`WEB_TLS_CERT_FILE` 和 `WEB_TLS_KEY_FILE`。端口可自定义，浏览器访问 `https://管理域名:18443`。
+2. **Nginx/Caddy 反向代理**：Adapter 保持 `WEB_ADDR=127.0.0.1:9090`，由反向代理配置自定义域名、HTTPS 证书和外部端口，再转发到本机 9090。
+
+Docker 部署时，Web UI 证书可放在宿主机 `certs/` 并通过只读挂载使用，例如容器路径 `/etc/xboard/certs/web-fullchain.pem` 与 `/etc/xboard/certs/web-privkey.pem`。原生 Linux / Windows 部署请使用对应安装目录中的证书绝对路径。Web UI 证书变量与节点协议证书变量 `TLS_CERT_FILE` / `TLS_KEY_FILE` 相互独立。
+
+非 loopback 监听必须同时启用 HTTPS 和 Basic Auth；缺少证书或认证信息时会拒绝启动。请将私钥权限限制为仅服务运行用户可读，并通过防火墙限制管理端口来源。
