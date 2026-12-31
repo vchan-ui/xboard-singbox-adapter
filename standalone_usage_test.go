@@ -157,7 +157,7 @@ func TestStandalonePendingPolicyWithDisabledNodeStopsManagedCoreAndClearsPending
 	store, err := openLocalStore(filepath.Join(t.TempDir(), "disabled-node.json"))
 	if err != nil { t.Fatal(err) }
 	if err := store.Update(func(data *LocalStoreData) error {
-		data.Node = &LocalNodeConfig{ID:"disabled", Name:"Disabled node", Enabled:false}
+		data.Node = &LocalNodeConfig{ID:"disabled", Name:"Disabled node", Enabled:false, Protocol:"vless", Listen:"127.0.0.1", ListenPort:12345, Transport:"tcp", TLSMode:"none"}
 		data.PolicyApplyPending = true
 		return nil
 	}); err != nil { t.Fatal(err) }
