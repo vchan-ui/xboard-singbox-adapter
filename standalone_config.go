@@ -48,7 +48,7 @@ func GenerateStandaloneConfig(data LocalStoreData, statsAddr string) ([]byte, er
 				entry["flow"] = flow
 			}
 			users = append(users, entry)
-		case "trojan", "anytls":
+		case "trojan":
 			users = append(users, map[string]any{"name": user.UUID, "password": user.UUID})
 		case "socks":
 			users = append(users, map[string]any{"username": user.UUID, "password": user.UUID})
@@ -68,8 +68,11 @@ func GenerateStandaloneConfig(data LocalStoreData, statsAddr string) ([]byte, er
 	if err := applyStandaloneTLS(inbound, node); err != nil {
 		return nil, err
 	}
-	if node.Protocol == "anytls" && node.Transport != "tcp" {
-		return nil, errors.New("AnyTLS transport is not supported by this standalone generator")
+	if node.Protocol == "socks" && node.Transport != "tcp" {
+		return nil, errors.New("SOCKS transport must be TCP")
+	}
+	if node.TLSMode == "reality" && node.Transport != "tcp" {
+		return nil, errors.New("Reality is supported only with VLESS over TCP in this generator")
 	}
 	if node.Protocol == "socks" && node.TLSMode != "none" {
 		return nil, errors.New("SOCKS inbound TLS is not supported")
