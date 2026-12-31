@@ -101,9 +101,27 @@ Implemented:
 - API updates support clearing expiry with JSON null and preserve write-only TLS/transport secrets; redaction and restoration include nested arrays.
 - Added integration coverage for concurrent user creation, update/delete, expiry clearing, and secret redaction/round-trip.
 
+### Stage 4.1 — standalone config generation (in progress)
+
+Implemented in `standalone_config.go`:
+- Pure generation from the local store into sing-box JSON, without writing to the active config or starting/stopping any process.
+- Initial verified generator scope: VLESS, VMess, Trojan and SOCKS; TCP, WebSocket, gRPC and HTTPUpgrade for VLESS/VMess/Trojan; SOCKS is TCP-only.
+- TLS certificate paths for TLS mode; VLESS Reality over TCP only. Reality requires private key, server name, handshake host and port.
+- Enabled, unexpired local users are included. Disabled and expired users are omitted.
+- Loopback-only V2Ray API stats listener and user stats mapping.
+- Strict rejection of unknown protocol/transport/TLS option keys and unsupported combinations.
+- `GET /api/local/config/preview` returns a redacted generated preview. UUID/password/private-key values and stats user identifiers are masked. Preview does not call `sing-box check`, write config files, or apply/restart the core.
+- The standalone node form now exposes protocol options and a Generate Preview action.
+
+Current boundary:
+- Config generation is implemented, but the preview has not yet been validated by the pinned `sing-box check` binary.
+- Config apply, atomic backup/rollback, and independent lifecycle controls are not implemented yet.
+- Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
+- Latest CI is pending; earlier generator runs exposed and fixed a missing model field, a duplicate test fixture name, and a preview credential leak in the stats user list. Do not treat those earlier failed runs as passing.
+
 ## Current known gaps
 
-- Node save persists definitions only. It does not generate, validate, install, or apply sing-box configuration.
+- Node save persists definitions. Config generation and a redacted preview are now implemented; sing-box validation, installation, application, rollback and lifecycle controls remain pending.
 - `implemented_protocols` and `implemented_transports` remain empty until actual generation and Core validation exist.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
 - Latest commit `48e6c096a0b84dd70d9971a0825a2168d551c9a0` passed GitHub Actions run [#358](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52921317757): Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
