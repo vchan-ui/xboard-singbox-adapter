@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -137,7 +138,13 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 		users = append(users, User{ID:user.ID, UUID:user.UUID, SpeedLimit:user.SpeedLimit, DeviceLimit:user.DeviceLimit})
 	}
 	if a.isSingBoxRunning() {
-		if err := a.pushStandaloneUserPolicies(users); err != nil { log.Printf("sync standalone speed/device limits: %v", err) }
+		online, onlineErr := queryStandaloneOnlineIPs(ctx, a.cfg.StatsAddr, users)
+		if onlineErr != nil {
+			log.Printf("query standalone online IPs for device policy: %v", onlineErr)
+		}
+		if err := a.pushStandaloneUserPolicies(users, online, onlineErr == nil); err != nil {
+			log.Printf("sync standalone speed/device limits: %v", err)
+		}
 	}
 	// Expiry/quota state is reflected in the generated config immediately.
 	if a.localStore.Snapshot().PolicyApplyPending {
@@ -179,19 +186,44 @@ func (a *Adapter) runStandaloneWorker(ctx context.Context) {
 	}
 }
 
-func (a *Adapter) pushStandaloneUserPolicies(users []User) error {
+// buildStandaloneDeviceStateRequest creates the authoritative local device snapshot
+// expected by the Core admission controller. SyncDeviceLimits alone is insufficient:
+// the Core intentionally fails open until it has a fresh device snapshot.
+func buildStandaloneDeviceStateRequest(users []User, onlineByUserID map[string][]string) *v2rayapi.QueryStatsResponse {
+	request := new(v2rayapi.QueryStatsResponse)
+	for _, user := range users {
+		if user.UUID == "" || user.ID <= 0 { continue }
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "limit>>>" + user.UUID, Value: int64(user.DeviceLimit)})
+		ips := onlineByUserID[strconv.FormatInt(user.ID, 10)]
+		if len(ips) == 0 {
+			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>", Value: 1})
+			continue
+		}
+		for _, ip := range ips {
+			if strings.TrimSpace(ip) == "" { continue }
+			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>" + ip, Value: 1})
+		}
+	}
+	return request
+}
+
+func (a *Adapter) pushStandaloneUserPolicies(users []User, onlineByUserID map[string][]string, onlineAvailable bool) error {
 	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil { return err }
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	for _, item := range []struct{name string; request *v2rayapi.QueryStatsResponse}{
-		{name:"SyncUserSpeedLimits", request:buildUserSpeedLimitRequest(users)},
-		{name:"SyncDeviceLimits", request:buildDeviceLimitsRequest(users)},
-	} {
+	invoke := func(name string, request *v2rayapi.QueryStatsResponse) error {
 		response := new(v2rayapi.QueryStatsResponse)
-		method := "/v2ray.core.app.stats.command.StatsService/"+item.name
-		if err := conn.Invoke(ctx, method, item.request, response); err != nil { return fmt.Errorf("%s: %w", item.name, err) }
+		method := "/v2ray.core.app.stats.command.StatsService/" + name
+		if err := conn.Invoke(ctx, method, request, response); err != nil { return fmt.Errorf("%s: %w", name, err) }
+		return nil
+	}
+	if err := invoke("SyncUserSpeedLimits", buildUserSpeedLimitRequest(users)); err != nil { return err }
+	if onlineAvailable {
+		if err := invoke("SyncDeviceState", buildStandaloneDeviceStateRequest(users, onlineByUserID)); err != nil { return err }
+	} else if err := invoke("SyncDeviceLimits", buildDeviceLimitsRequest(users)); err != nil {
+		return err
 	}
 	return nil
 }
