@@ -57,6 +57,7 @@ func startWeb(a *Adapter) error {
 	webFS, err := fs.Sub(webAssets, "web")
 	if err != nil { return err }
 	mux := http.NewServeMux()
+	if !a.cfg.XboardEnabled { registerLocalAPI(mux, a) }
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" { http.NotFound(w, r); return }
 		http.FileServer(http.FS(webFS)).ServeHTTP(w, r)
