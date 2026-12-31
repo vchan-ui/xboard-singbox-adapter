@@ -120,6 +120,25 @@ func TestStandalonePreviewRedactsCredentialsAndDoesNotApply(t *testing.T) {
 	if !strings.Contains(string(encoded), "[write-only]") { t.Fatalf("expected write-only credential marker: %s", encoded) }
 }
 
+func TestStandaloneValidationEndpointRequiresConfiguredCoreAndDoesNotApply(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "local.json"))
+	if err != nil { t.Fatal(err) }
+	if err := store.Replace(sampleStandaloneData()); err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled: false, SingBoxBin: filepath.Join(t.TempDir(), "missing-sing-box")}, localStore: store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/local/config/validate")
+	if err != nil { t.Fatal(err) }
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity { t.Fatalf("validation status=%d, want 422", resp.StatusCode) }
+	var result map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil { t.Fatal(err) }
+	if result["valid"] != nil || result["applied"] != nil { t.Fatalf("failed validation must not claim success or apply: %#v", result) }
+}
+
 func TestStandaloneCapabilitiesReportOnlyGeneratedProtocols(t *testing.T) {
 	server := newLocalAPITestServer(t, false)
 	defer server.Close()
