@@ -159,7 +159,7 @@ Validation:
 - GitHub Actions run #450 passed the Linux amd64 pinned-Core integration step and the platform build/packaging matrix; Release was skipped.
 - This stage verifies real Core RPC registration and policy callback acceptance. It does not yet prove client traffic shaping or device-limit rejection.
 
-### Stage 4.5.3 — authenticated client traffic policy integration (implementation added; CI pending)
+### Stage 4.5.3 — authenticated client traffic policy integration (implemented; CI verified)
 
 Added a second pinned-Core integration test that starts one real VLESS server Core and two real VLESS client Core processes:
 
@@ -170,10 +170,24 @@ Added a second pinned-Core integration test that starts one real VLESS server Co
 - The test is wired into the Linux amd64 pinned-Core CI validation command.
 
 Validation boundary:
-- The new client traffic test and expanded CI command have been committed; their CI result is pending.
+- GitHub Actions run #453 passed the real client integration on Linux amd64 and the Linux amd64/arm64, Windows amd64, installer validation, and Docker Compose smoke matrix; Release was skipped.
 - The speed assertions are deliberately integration-level timing checks, not a benchmark or precise throughput guarantee. They verify that the configured policy has a measurable effect in this local CI environment.
 - The device test covers one Core process and two source IPs. It does not prove globally atomic device admission across multiple independent Core nodes.
 - No VPS deployment, external client acceptance, Xboard connection, or Release is performed by this stage.
+
+### Stage 4.5.4 — policy synchronization observability (implementation added; CI pending)
+
+- Persisted `policy_sync_updated_at` as the last successful Core policy synchronization time and `policy_sync_error` as the current/most recent failure.
+- A failed RPC attempt does not advance the last-success timestamp. A later successful sync clears the error and advances the timestamp.
+- The standalone usage API exposes both fields, and the user panel displays the last successful sync and any current sync error.
+- Policy synchronization now occurs after an automatic expiry/quota config apply, so if that apply restarts the managed Core, speed and device state are pushed to the newly started process during the same worker cycle.
+- If online-IP retrieval fails, the adapter records a partial synchronization error even when the fallback device-limit RPC succeeds; this makes the stale device snapshot visible instead of silently presenting a fully healthy status.
+- If the saved node is absent or disabled when expiry/quota enforcement becomes pending, the worker clears the pending marker rather than retrying an impossible config generation forever. It does not start or stop an external Core service.
+
+Validation boundary:
+- Persistence/recovery and API exposure tests have been added; the new test set and full CI matrix are pending.
+- This is operational visibility, not a guarantee of globally atomic device admission across multiple Core instances.
+- No VPS deployment, Xboard connection, or Release is performed.
 
 ### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verified)
 
