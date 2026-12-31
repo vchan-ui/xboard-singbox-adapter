@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -67,16 +68,25 @@ func TestRestoreLocalSettingsPreservesRedactedSecrets(t *testing.T) {
 		"server_name": "edge.example.com",
 		"private_key": "stored-private-key",
 		"nested": map[string]any{"password": "stored-password"},
+		"certificates": []any{map[string]any{"private_key": "array-private-key"}},
 	}
 	input := map[string]any{
 		"server_name": "edge.example.com",
 		"private_key": "[write-only]",
 		"nested": map[string]any{"password": "[write-only]"},
+		"certificates": []any{map[string]any{"private_key": "[write-only]"}},
 	}
 	got := restoreLocalSettings(input, previous)
 	if got["private_key"] != "stored-private-key" { t.Fatalf("private key was not preserved: %#v", got) }
 	nested, _ := got["nested"].(map[string]any)
 	if nested["password"] != "stored-password" { t.Fatalf("nested password was not preserved: %#v", nested) }
+	certs, _ := got["certificates"].([]any)
+	cert, _ := certs[0].(map[string]any)
+	if cert["private_key"] != "array-private-key" { t.Fatalf("array secret was not preserved: %#v", cert) }
+	redacted := redactLocalSettings(previous)
+	redactedCerts, _ := redacted["certificates"].([]any)
+	redactedCert, _ := redactedCerts[0].(map[string]any)
+	if redactedCert["private_key"] != "[write-only]" { t.Fatalf("array secret was not redacted: %#v", redactedCert) }
 }
 
  
@@ -167,4 +177,20 @@ func TestLocalConfigPreservesSecretsAcrossReadAndUpdate(t *testing.T) {
 	if got := store.Snapshot().Node.TransportSettings["path"]; got != "/changed" {
 		t.Fatalf("transport settings were not updated: %#v", got)
 	}
+}
+
+ 
+func TestLocalUserExpiryCanBeCleared(t *testing.T) {
+	s := newLocalAPITestServer(t, false)
+	defer s.Close()
+	resp, err := http.Post(s.URL+"/api/local/users", "application/json", strings.NewReader(`{"name":"expiry-test","expires_at":"2027-01-01T00:00:00Z"}`))
+	if err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated { t.Fatalf("create status %d", resp.StatusCode) }
+	req, _ := http.NewRequest(http.MethodPut, s.URL+"/api/local/users/1", bytes.NewBufferString(`{"expires_at":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil { t.Fatal(err) }
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { t.Fatalf("clear expiry status %d", resp.StatusCode) }
 }
