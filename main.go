@@ -100,6 +100,9 @@ type Adapter struct {
 	lastPush       time.Time
 	state          State
 	child          *exec.Cmd
+	childStartedAt time.Time
+	childLastExit  string
+	childLastError string
 	syncMu         sync.Mutex
 	lastSync       time.Time
 	lastError      string
@@ -693,6 +696,10 @@ func (a *Adapter) installConfig(data []byte) error {
 	return a.startSingBox()
 }
 func (a *Adapter) startSingBox() error {
+	a.mu.Lock()
+	alreadyRunning := a.child != nil
+	a.mu.Unlock()
+	if alreadyRunning { return errors.New("managed sing-box is already running") }
 	cmd := exec.Command(a.cfg.SingBoxBin, "run", "-c", a.cfg.ConfigPath)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -701,14 +708,22 @@ func (a *Adapter) startSingBox() error {
 	}
 	a.mu.Lock()
 	a.child = cmd
+	a.childStartedAt = time.Now().UTC()
+	a.childLastError = ""
 	a.mu.Unlock()
 	go func() {
 		err := cmd.Wait()
+		exitText := "exited successfully"
 		if err != nil {
+			exitText = err.Error()
 			log.Printf("sing-box exited: %v", err)
 		}
 		a.mu.Lock()
-		if a.child == cmd { a.child = nil }
+		if a.child == cmd {
+			a.child = nil
+			a.childLastExit = exitText
+			if err != nil { a.childLastError = err.Error() } else { a.childLastError = "" }
+		}
 		a.mu.Unlock()
 	}()
 	time.Sleep(700 * time.Millisecond)
