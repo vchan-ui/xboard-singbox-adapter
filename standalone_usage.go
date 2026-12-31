@@ -85,6 +85,7 @@ func (a *Adapter) accountStandaloneUsage(counters map[string]Counters, countersA
 				disabledAny = true
 			}
 		}
+		if disabledAny { data.PolicyApplyPending = true }
 		if countersAvailable { data.UsageUpdatedAt = now }
 		return nil
 	})
@@ -134,8 +135,9 @@ func (a *Adapter) syncStandalonePolicies(ctx context.Context) error {
 		if err := a.pushStandaloneUserPolicies(users); err != nil { log.Printf("sync standalone speed/device limits: %v", err) }
 	}
 	// Expiry/quota state is reflected in the generated config immediately.
-	if disabledAny {
+	if a.localStore.Snapshot().PolicyApplyPending {
 		if err := a.applyStandalonePolicyConfig(); err != nil { return fmt.Errorf("apply expiry/quota suspension: %w", err) }
+		if err := a.localStore.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { return fmt.Errorf("clear policy apply marker: %w", err) }
 	}
 	return nil
 }
