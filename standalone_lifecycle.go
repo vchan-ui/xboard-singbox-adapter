@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -26,8 +27,17 @@ func (a *Adapter) standaloneCoreStatus() map[string]any {
 	return status
 }
 
-// managedProcessExists is kept small so tests can verify that status is based
-// only on the Adapter-owned process handle, never a system-wide process scan.
-func managedProcessExists(process *os.Process) bool {
-	return process != nil
+ 
+func (a *Adapter) startStandaloneCore() error {
+	if !filepath.IsAbs(a.cfg.ConfigPath) {
+		return os.ErrInvalid
+	}
+	config, err := os.ReadFile(a.cfg.ConfigPath)
+	if err != nil {
+		return err
+	}
+	if err := CheckStandaloneConfig(nil, a.cfg.SingBoxBin, config); err != nil {
+		return err
+	}
+	return a.startSingBox()
 }
