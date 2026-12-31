@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // atomicWriteFile writes in the target directory, fsyncs the file, renames it
@@ -153,10 +153,6 @@ func rollbackConfigTransaction(configPath, backupPath string, activate, reactiva
 	return nil
 }
 
-func sameFileContent(path string, expected []byte) bool {
-	actual, err := os.ReadFile(path)
-	return err == nil && bytes.Equal(actual, expected)
-}
 
 // stopManagedSingBox stops only the child process owned by this adapter.
 func (a *Adapter) stopManagedSingBox() error {
@@ -180,6 +176,8 @@ func (a *Adapter) stopManagedSingBox() error {
 }
 
 func (a *Adapter) applyStandaloneConfig() (bool, error) {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	if a.cfg.XboardEnabled {
 		return false, errors.New("standalone config apply is disabled in Xboard mode")
 	}
@@ -213,6 +211,8 @@ func (a *Adapter) applyStandaloneConfig() (bool, error) {
 }
 
 func (a *Adapter) rollbackStandaloneConfig() error {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	if a.cfg.XboardEnabled {
 		return errors.New("standalone config rollback is disabled in Xboard mode")
 	}
