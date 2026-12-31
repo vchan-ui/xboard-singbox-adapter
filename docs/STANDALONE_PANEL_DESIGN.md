@@ -101,7 +101,7 @@ Implemented:
 - API updates support clearing expiry with JSON null and preserve write-only TLS/transport secrets; redaction and restoration include nested arrays.
 - Added integration coverage for concurrent user creation, update/delete, expiry clearing, and secret redaction/round-trip.
 
-### Stage 4.1 — standalone config generation (in progress)
+### Stage 4.1 — standalone config generation (implemented; validation follows)
 
 Implemented in `standalone_config.go`:
 - Pure generation from the local store into sing-box JSON, without writing to the active config or starting/stopping any process.
@@ -110,11 +110,21 @@ Implemented in `standalone_config.go`:
 - Enabled, unexpired local users are included. Disabled and expired users are omitted.
 - Loopback-only V2Ray API stats listener and user stats mapping.
 - Strict rejection of unknown protocol/transport/TLS option keys and unsupported combinations.
-- `GET /api/local/config/preview` returns a redacted generated preview. UUID/password/private-key values and stats user identifiers are masked. Preview does not call `sing-box check`, write config files, or apply/restart the core.
+- `GET /api/local/config/preview` returns a redacted generated preview. UUID/password/private-key values and stats user identifiers are masked. Preview does not write config files or apply/restart the core.
 - The standalone node form now exposes protocol options and a Generate Preview action.
 
+### Stage 4.2 — pinned Core config validation (implementation in progress)
+
+Implemented:
+- `CheckStandaloneConfig` runs the configured `SINGBOX_BIN check -c <private-temp-config>` with a 20-second timeout. The generated config is written to a mode-0600 temporary file inside a mode-0700 directory and removed after validation.
+- `GET /api/local/config/validate` generates the current local config and runs the real Core checker. It returns success only after the process exits successfully; it never writes the active config, applies configuration, or restarts the service.
+- Capabilities now report `config_validation: true`; the node form exposes an explicit “sing-box 校验” action and distinguishes check from preview/apply.
+- CI runs the generated-config integration test after building the pinned `vchan-ui/sing-box` commit `40183dd001a07a1556ecd4994e1c2c5b87f917de`. The test matrix covers VLESS, VMess and Trojan over TCP, WebSocket, gRPC and HTTPUpgrade, plus SOCKS/TCP and TLS certificate configuration.
+
 Current boundary:
-- Config generation is implemented, but the preview has not yet been validated by the pinned `sing-box check` binary.
+- The pinned-Core integration tests and full CI matrix must pass before this validation stage is considered complete.
+- The API checks the binary configured by `SINGBOX_BIN`; packaged builds include the pinned Core from the commit above. Operators who replace that binary outside the package can change the checker version.
+- Config apply, atomic backup/rollback, and independent lifecycle controls are not implemented yet.
 - Config apply, atomic backup/rollback, and independent lifecycle controls are not implemented yet.
 - Hysteria2, Shadowsocks, TUIC and AnyTLS remain modeled in the store/UI but are intentionally rejected by this generator. Capability metadata reports only the initial implemented protocols.
 - Latest CI is pending; earlier generator runs exposed and fixed a missing model field, a duplicate test fixture name, and a preview credential leak in the stats user list. Do not treat those earlier failed runs as passing.
@@ -122,7 +132,7 @@ Current boundary:
 ## Current known gaps
 
 - Node save persists definitions. Config generation and a redacted preview are now implemented; sing-box validation, installation, application, rollback and lifecycle controls remain pending.
-- `implemented_protocols` and `implemented_transports` remain empty until actual generation and Core validation exist.
+- `implemented_protocols` and `implemented_transports` report only generator-supported combinations; the pinned-Core validation matrix remains the verification gate.
 - User expiry, quota, speed and device limits are metadata only; enforcement is not implemented.
 - Latest commit `48e6c096a0b84dd70d9971a0825a2168d551c9a0` passed GitHub Actions run [#358](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52921317757): Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke test all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
