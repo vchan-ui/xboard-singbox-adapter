@@ -30,6 +30,7 @@ type LocalNodeConfig struct {
 	ListenPort      int            `json:"listen_port"`
 	Transport       string         `json:"transport"`
 	TransportSettings map[string]any `json:"transport_settings,omitempty"`
+	Options           map[string]any `json:"options,omitempty"`
 	TLSMode         string         `json:"tls_mode"`
 	TLSSettings     map[string]any `json:"tls_settings,omitempty"`
 	CreatedAt       time.Time      `json:"created_at"`
