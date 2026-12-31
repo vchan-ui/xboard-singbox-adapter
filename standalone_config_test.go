@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const testLocalUUID = "123e4567-e89b-42d3-a456-426614174000"
+const standaloneTestUUID = "123e4567-e89b-42d3-a456-426614174000"
 
 func sampleStandaloneData() LocalStoreData {
 	now := time.Now().UTC()
@@ -28,7 +28,7 @@ func sampleStandaloneData() LocalStoreData {
 			},
 		},
 		Users: []LocalUser{
-			{ID: 1, Name: "active", UUID: testLocalUUID, Enabled: true, CreatedAt: now, UpdatedAt: now},
+			{ID: 1, Name: "active", UUID: standaloneTestUUID, Enabled: true, CreatedAt: now, UpdatedAt: now},
 			{ID: 2, Name: "disabled", UUID: "123e4567-e89b-42d3-a456-426614174001", Enabled: false, CreatedAt: now, UpdatedAt: now},
 		},
 	}
@@ -45,7 +45,7 @@ func TestGenerateStandaloneConfigVLESSWebSocketTLS(t *testing.T) {
 	users := inbound["users"].([]any)
 	if len(users) != 1 { t.Fatalf("expected only enabled users, got %d", len(users)) }
 	user := users[0].(map[string]any)
-	if user["uuid"] != testLocalUUID { t.Fatalf("wrong user credential: %#v", user) }
+	if user["uuid"] != standaloneTestUUID { t.Fatalf("wrong user credential: %#v", user) }
 	transport := inbound["transport"].(map[string]any)
 	if transport["type"] != "ws" || transport["path"] != "/edge" { t.Fatalf("unexpected transport: %#v", transport) }
 	tls := inbound["tls"].(map[string]any)
@@ -92,7 +92,7 @@ func TestStandalonePreviewRedactsCredentialsAndDoesNotApply(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil { t.Fatal(err) }
 	if result["applied"] != false { t.Fatalf("preview must not apply config: %#v", result) }
 	encoded, _ := json.Marshal(result)
-	if strings.Contains(string(encoded), testLocalUUID) || strings.Contains(string(encoded), "privkey.pem") == false {
+	if strings.Contains(string(encoded), standaloneTestUUID) || strings.Contains(string(encoded), "privkey.pem") == false {
 		t.Fatalf("preview redaction or TLS path missing: %s", encoded)
 	}
 	if !strings.Contains(string(encoded), "[write-only]") { t.Fatalf("expected write-only credential marker: %s", encoded) }
