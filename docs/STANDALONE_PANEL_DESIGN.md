@@ -175,17 +175,18 @@ Validation boundary:
 - The device test covers one Core process and two source IPs. It does not prove globally atomic device admission across multiple independent Core nodes.
 - No VPS deployment, external client acceptance, Xboard connection, or Release is performed by this stage.
 
-### Stage 4.5.4 — policy synchronization observability (implementation added; CI pending)
+### Stage 4.5.4 — policy synchronization observability (implemented; CI verified)
 
 - Persisted `policy_sync_updated_at` as the last successful Core policy synchronization time and `policy_sync_error` as the current/most recent failure.
 - A failed RPC attempt does not advance the last-success timestamp. A later successful sync clears the error and advances the timestamp.
 - The standalone usage API exposes both fields, and the user panel displays the last successful sync and any current sync error.
 - Policy synchronization now occurs after an automatic expiry/quota config apply, so if that apply restarts the managed Core, speed and device state are pushed to the newly started process during the same worker cycle.
 - If online-IP retrieval fails, the adapter records a partial synchronization error even when the fallback device-limit RPC succeeds; this makes the stale device snapshot visible instead of silently presenting a fully healthy status.
-- If the saved node is absent or disabled when expiry/quota enforcement becomes pending, the worker clears the pending marker rather than retrying an impossible config generation forever. It does not start or stop an external Core service.
+- If the saved node is absent or disabled when expiry/quota enforcement becomes pending, the worker stops only an adapter-managed Core child before clearing the pending marker. If stopping that child fails, the marker remains pending and the worker reports the error. It never stops an externally managed Core service.
+- Policy sync error text is truncated at a valid UTF-8 boundary.
 
 Validation boundary:
-- Persistence/recovery and API exposure tests have been added; the new test set and full CI matrix are pending.
+- Persistence/recovery, disabled-node safety handling, UTF-8-safe error truncation and API exposure tests pass in GitHub Actions run #461.
 - This is operational visibility, not a guarantee of globally atomic device admission across multiple Core instances.
 - No VPS deployment, Xboard connection, or Release is performed.
 
@@ -227,3 +228,12 @@ Current boundary:
 - Standalone traffic accounting, quota/expiry suspension and speed/device policy RPC wiring are implemented and CI verified in run #443; real-client enforcement checks remain pending.
 - Latest full validation commit `783a1c46b403887f0c0df2d9bd445df20a61b13d` passed GitHub Actions run [#413](https://github.com/vchan-ui/xboard-singbox-adapter/actions/runs/52925971860): Go tests, pinned-Core protocol checks, Windows installer validation, Linux amd64, Linux arm64, Windows amd64, and Docker Compose build/runtime smoke all succeeded; Release was skipped as intended.
 - The UI still needs browser-level smoke testing and accessibility review. VPS acceptance and real client interoperability remain pending.
+
+
+### Stage 4.5.5 — safe disabled-node handling and status hardening (implemented; CI pending)
+
+- Corrected the expiry/quota pending path for a missing or disabled node: stop only the adapter-owned sing-box child before clearing the pending marker, so an old active config cannot continue serving users after the node is disabled.
+- If the managed child cannot be stopped, keep the pending marker and return an operational error for retry/visibility. External systemd-managed Core processes remain untouched.
+- Policy sync error messages are truncated without breaking UTF-8.
+- Added regression tests for disabled-node pending cleanup and UTF-8-safe error truncation.
+- Full CI validation is pending; no VPS deployment, Xboard connection or Release is performed.
