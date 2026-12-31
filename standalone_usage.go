@@ -213,12 +213,58 @@ func (a *Adapter) runStandaloneWorker(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		if err := a.ensureStandaloneCoreRunning(time.Now().UTC()); err != nil {
+			log.Printf("standalone Core recovery failed: %v", err)
+		}
 		if err := a.syncStandalonePolicies(ctx); err != nil { log.Printf("standalone policy sync failed: %v", err) }
 		select {
 		case <-ctx.Done(): return
 		case <-ticker.C:
 		}
 	}
+}
+
+// ensureStandaloneCoreRunning restarts only the adapter-owned Core process.
+// It respects explicit manual stops and disabled/missing nodes, and applies an
+// exponential retry delay after repeated startup failures.
+func (a *Adapter) ensureStandaloneCoreRunning(now time.Time) error {
+	if a.cfg.XboardEnabled || a.localStore == nil || a.isSingBoxRunning() || a.isManualStopped() {
+		return nil
+	}
+	snapshot := a.localStore.Snapshot()
+	if snapshot.Node == nil || !snapshot.Node.Enabled {
+		return nil
+	}
+	a.mu.Lock()
+	if !a.standaloneRestartAttemptAt.IsZero() && now.Sub(a.standaloneRestartAttemptAt) < standaloneRestartDelay(a.standaloneRestartFailures) {
+		delay := standaloneRestartDelay(a.standaloneRestartFailures) - now.Sub(a.standaloneRestartAttemptAt)
+		a.mu.Unlock()
+		return fmt.Errorf("Core restart is in backoff for %s", delay.Round(time.Second))
+	}
+	a.standaloneRestartAttemptAt = now
+	a.mu.Unlock()
+
+	if err := a.startSingBox(); err != nil {
+		a.mu.Lock()
+		a.standaloneRestartFailures++
+		a.childLastError = err.Error()
+		a.mu.Unlock()
+		return err
+	}
+	a.mu.Lock()
+	a.standaloneRestartFailures = 0
+	a.standaloneRestartAttemptAt = time.Time{}
+	a.mu.Unlock()
+	log.Printf("standalone Core recovered after unexpected exit")
+	return nil
+}
+
+func standaloneRestartDelay(failures int) time.Duration {
+	if failures < 1 { return 10 * time.Second }
+	delay := 10 * time.Second
+	for i := 1; i < failures && delay < 5*time.Minute; i++ { delay *= 2 }
+	if delay > 5*time.Minute { return 5 * time.Minute }
+	return delay
 }
 
 // buildStandaloneDeviceStateRequest creates the authoritative local device snapshot
