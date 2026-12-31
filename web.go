@@ -51,13 +51,13 @@ var dashboardLogs = &logRing{}
 func startWeb(a *Adapter) error {
 	addr := strings.TrimSpace(env("WEB_ADDR", "127.0.0.1:9090"))
 	user, pass := os.Getenv("WEB_USERNAME"), os.Getenv("WEB_PASSWORD")
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil { return err }
-	ip := net.ParseIP(host)
-	isLoopback := host == "localhost" || (ip != nil && ip.IsLoopback())
-	if !isLoopback && (strings.TrimSpace(user) == "" || strings.TrimSpace(pass) == "") {
-		return errors.New("WEB_USERNAME and WEB_PASSWORD are required when WEB_ADDR is not loopback")
+	certFile := strings.TrimSpace(os.Getenv("WEB_TLS_CERT_FILE"))
+	keyFile := strings.TrimSpace(os.Getenv("WEB_TLS_KEY_FILE"))
+	if err := validateWebConfig(addr, user, pass, certFile, keyFile); err != nil {
+		return err
 	}
+	_, _, err := net.SplitHostPort(addr)
+	if err != nil { return err }
 
 	webFS, err := fs.Sub(webAssets, "web")
 	if err != nil { return err }
@@ -76,7 +76,7 @@ func startWeb(a *Adapter) error {
 			"panel": a.cfg.BaseURL, "listen_port": a.config.ServerPort,
 			"users": len(a.users), "poll_seconds": a.cfg.PollSeconds,
 			"stats_addr": a.cfg.StatsAddr, "last_sync": a.lastSync,
-			"last_error": redactSecrets(a.lastError), "web_addr": addr, "traffic_up": sumTraffic(a.state.Last, true), "traffic_down": sumTraffic(a.state.Last, false), "system_metrics": a.systemMetrics, "last_status": a.lastStatus, "status_error": redactSecrets(a.statusError),
+			"last_error": redactSecrets(a.lastError), "traffic_up": sumTraffic(a.state.Last, true), "traffic_down": sumTraffic(a.state.Last, false), "system_metrics": a.systemMetrics, "last_status": a.lastStatus, "status_error": redactSecrets(a.statusError),
 		}
 		a.mu.Unlock()
 		writeJSON(w, status)
@@ -174,16 +174,46 @@ func startWeb(a *Adapter) error {
 		mux.ServeHTTP(w, r)
 	})
 	listener, err := net.Listen("tcp", addr)
-	if err != nil { return fmt.Errorf("listen for Web UI on %s: %w", addr, err) }
+	if err != nil { return fmt.Errorf("listen for Web UI failed: %w", err) }
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5*time.Second}
-	log.Printf("Web UI listening on http://%s", addr)
+	useTLS := certFile != "" && keyFile != ""
+	if useTLS {
+		log.Printf("Web UI HTTPS listener started")
+	} else {
+		log.Printf("Web UI local HTTP listener started")
+	}
 	go func() {
-		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
-			log.Printf("Web UI stopped: %v", err)
+		var serveErr error
+		if useTLS {
+			serveErr = server.ServeTLS(listener, certFile, keyFile)
+		} else {
+			serveErr = server.Serve(listener)
+		}
+		if serveErr != nil && serveErr != http.ErrServerClosed {
+			log.Printf("Web UI stopped: %v", serveErr)
 		}
 	}()
 	return nil
 }
+func validateWebConfig(addr, user, pass, certFile, keyFile string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil { return fmt.Errorf("WEB_ADDR must be host:port: %w", err) }
+	ip := net.ParseIP(host)
+	isLoopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	if (certFile == "") != (keyFile == "") {
+		return errors.New("WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE must be configured together")
+	}
+	if !isLoopback {
+		if strings.TrimSpace(user) == "" || strings.TrimSpace(pass) == "" {
+			return errors.New("WEB_USERNAME and WEB_PASSWORD are required for a non-loopback Web UI bind")
+		}
+		if certFile == "" {
+			return errors.New("HTTPS is required for a non-loopback Web UI bind; configure WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE, or use a loopback bind behind an HTTPS reverse proxy")
+		}
+	}
+	return nil
+}
+
 func writeJSON(w http.ResponseWriter, v any) { writeJSONStatus(w, http.StatusOK, v) }
 func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
