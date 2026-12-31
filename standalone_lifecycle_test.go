@@ -30,9 +30,11 @@ func TestStandaloneManagedCoreStartDuplicateAndStop(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("shell helper process test is Unix-only") }
 	dir := t.TempDir()
 	fakeCore := filepath.Join(dir, "fake-sing-box")
-	if err := os.WriteFile(fakeCore, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil { t.Fatal(err) }
-	a := &Adapter{cfg: Settings{XboardEnabled:false, SingBoxBin:fakeCore, ConfigPath:filepath.Join(dir, "config.json")}}
-	if err := a.startSingBox(); err != nil { t.Fatalf("start managed Core: %v", err) }
+	if err := os.WriteFile(fakeCore, []byte("#!/bin/sh\nif [ \"$1\" = \"check\" ]; then exit 0; fi\nexec sleep 30\n"), 0700); err != nil { t.Fatal(err) }
+	configPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(configPath, []byte("{}"), 0600); err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled:false, SingBoxBin:fakeCore, ConfigPath:configPath}}
+	if err := a.startStandaloneCore(); err != nil { t.Fatalf("start managed Core: %v", err) }
 	if status := a.standaloneCoreStatus(); status["running"] != true { t.Fatalf("Core did not enter running state: %#v", status) }
 	if err := a.startSingBox(); err == nil { t.Fatal("duplicate start should be rejected") }
 	if err := a.stopManagedSingBox(); err != nil { t.Fatalf("stop managed Core: %v", err) }
