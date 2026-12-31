@@ -119,7 +119,7 @@ Implemented:
 - `CheckStandaloneConfig` runs the configured `SINGBOX_BIN check -c <private-temp-config>` with a 20-second timeout. The generated config is written to a mode-0600 temporary file inside a mode-0700 directory and removed after validation.
 - `GET /api/local/config/validate` generates the current local config and runs the real Core checker. It returns success only after the process exits successfully; it never writes the active config, applies configuration, or restarts the service.
 - Capabilities now report `config_validation: true`; the node form exposes an explicit “sing-box 校验” action and distinguishes check from preview/apply.
-- CI runs the generated-config integration test after building the pinned `vchan-ui/sing-box` commit `40183dd001a07a1556ecd4994e1c2c5b87f917de`. The test matrix covers VLESS, VMess and Trojan over TCP, WebSocket, gRPC and HTTPUpgrade, plus SOCKS/TCP and TLS certificate configuration.
+- CI runs the generated-config integration test after building the pinned `vchan-ui/sing-box` commit `40183dd001a07a1556ecd4994e1c2c5b87f917de`. The test matrix covers VLESS, VMess and Trojan over TCP, WebSocket, gRPC and HTTPUpgrade, plus SOCKS/TCP, TLS certificate configuration and VLESS Reality over TCP.
 
 Current boundary:
 - The pinned-Core integration tests and full CI matrix must pass before this validation stage is considered complete.
