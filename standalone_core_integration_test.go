@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,4 +127,197 @@ func reserveStandaloneTCPPort(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return port
+}
+
+
+// TestStandaloneCoreClientTrafficPolicies drives authenticated client traffic
+// through two real sing-box client processes into the pinned Core. The clients
+// bind distinct loopback source addresses so the device admission check sees
+// two distinct devices, rather than two sockets from one IP.
+func TestStandaloneCoreClientTrafficPolicies(t *testing.T) {
+	binary := os.Getenv("SINGBOX_BIN")
+	if binary == "" { t.Skip("SINGBOX_BIN is not set; CI runs this against the pinned Core binary") }
+	if _, err := os.Stat(binary); err != nil { t.Fatalf("SINGBOX_BIN unavailable: %v", err) }
+
+	const userUUID = "123e4567-e89b-42d3-a456-426614174000"
+	inboundPort := reserveStandaloneTCPPort(t)
+	statsPort := reserveStandaloneTCPPort(t)
+	statsAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(statsPort))
+	payload := bytes.Repeat([]byte("xboard-singbox-policy-test-"), 24*1024)
+	holdStarted := make(chan struct{}, 1)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/download":
+			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+			_, _ = w.Write(payload)
+		case "/upload":
+			count, _ := io.Copy(io.Discard, r.Body)
+			_, _ = fmt.Fprintf(w, "%d", count)
+		case "/hold":
+			select { case holdStarted <- struct{}{}: default: }
+			<-r.Context().Done()
+		case "/ping":
+			_, _ = io.WriteString(w, "ok")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer httpServer.Close()
+	targetPort := httpServer.Listener.Addr().(*net.TCPAddr).Port
+
+	data := LocalStoreData{
+		SchemaVersion: localStoreSchemaVersion, NextUserID: 2,
+		Node: &LocalNodeConfig{ID:"client-policy-test", Name:"Client policy test", Enabled:true, Protocol:"vless", Listen:"127.0.0.1", ListenPort:inboundPort, Transport:"tcp", TLSMode:"none"},
+		Users: []LocalUser{{ID:1, Name:"client-policy", UUID:userUUID, Enabled:true, SpeedLimit:1, DeviceLimit:1}},
+	}
+	serverConfig, err := GenerateStandaloneConfig(data, statsAddr)
+	if err != nil { t.Fatal(err) }
+	serverPath := filepath.Join(t.TempDir(), "server.json")
+	if err := os.WriteFile(serverPath, serverConfig, 0600); err != nil { t.Fatal(err) }
+	serverCmd := startStandaloneTestCore(t, binary, serverPath)
+	defer stopStandaloneTestCore(serverCmd)
+	waitStandaloneStatsService(t, statsAddr)
+
+	adapter := &Adapter{cfg: Settings{StatsAddr:statsAddr}}
+	users := []User{{ID:1, UUID:userUUID, SpeedLimit:1, DeviceLimit:1}}
+	online, err := queryStandaloneOnlineIPs(context.Background(), statsAddr, users)
+	if err != nil { t.Fatalf("initial QueryOnlineIPs: %v", err) }
+	if err := adapter.pushStandaloneUserPolicies(users, online, true); err != nil {
+		t.Fatalf("apply real Core speed/device policies: %v", err)
+	}
+
+	clientA, socksA := startStandaloneVLESSClient(t, binary, userUUID, inboundPort, "127.0.0.2")
+	defer stopStandaloneTestCore(clientA)
+	clientB, socksB := startStandaloneVLESSClient(t, binary, userUUID, inboundPort, "127.0.0.3")
+	defer stopStandaloneTestCore(clientB)
+
+	// Download direction: a 1 Mbps policy must materially slow a 650+ KiB
+	// transfer after the Core's bounded initial burst.
+	downloadURL := fmt.Sprintf("http://127.0.0.1:%d/download", targetPort)
+	started := time.Now()
+	if output, err := exec.Command("curl", "--fail", "--silent", "--show-error", "--max-time", "20", "--socks5-hostname", socksA, downloadURL, "-o", os.DevNull).CombinedOutput(); err != nil {
+		t.Fatalf("download through authenticated VLESS client: %v: %s", err, output)
+	}
+	downloadElapsed := time.Since(started)
+	if downloadElapsed < 2*time.Second {
+		t.Fatalf("download was not rate limited: %d bytes completed in %s (expected >= 2s)", len(payload), downloadElapsed)
+	}
+
+	// Upload direction: send the same payload and verify the opposite traffic
+	// direction is also shaped by the per-user limiter.
+	uploadPath := filepath.Join(t.TempDir(), "upload.bin")
+	if err := os.WriteFile(uploadPath, payload, 0600); err != nil { t.Fatal(err) }
+	uploadURL := fmt.Sprintf("http://127.0.0.1:%d/upload", targetPort)
+	started = time.Now()
+	if output, err := exec.Command("curl", "--fail", "--silent", "--show-error", "--max-time", "20", "--socks5-hostname", socksA, "--data-binary", "@"+uploadPath, uploadURL, "-o", os.DevNull).CombinedOutput(); err != nil {
+		t.Fatalf("upload through authenticated VLESS client: %v: %s", err, output)
+	}
+	uploadElapsed := time.Since(started)
+	if uploadElapsed < 2*time.Second {
+		t.Fatalf("upload was not rate limited: %d bytes completed in %s (expected >= 2s)", len(payload), uploadElapsed)
+	}
+
+	// Hold one connection open from source IP .2, then verify the live Core
+	// reports that IP and rejects a second unique IP (.3) at a one-device cap.
+	holdURL := fmt.Sprintf("http://127.0.0.1:%d/hold", targetPort)
+	holdCmd := exec.Command("curl", "--silent", "--show-error", "--max-time", "12", "--socks5-hostname", socksA, holdURL, "-o", os.DevNull)
+	if err := holdCmd.Start(); err != nil { t.Fatal(err) }
+	defer func() { if holdCmd.Process != nil { _ = holdCmd.Process.Kill(); _ = holdCmd.Wait() } }()
+	select {
+	case <-holdStarted:
+	case <-time.After(5*time.Second):
+		t.Fatal("first client did not establish the held VLESS connection")
+	}
+
+	queryCtx, queryCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	liveIPs, err := queryStandaloneOnlineIPs(queryCtx, statsAddr, users)
+	queryCancel()
+	if err != nil { t.Fatalf("QueryOnlineIPs during live client session: %v", err) }
+	foundFirstIP := false
+	for _, ip := range liveIPs["1"] { if ip == "127.0.0.2" { foundFirstIP = true } }
+	if !foundFirstIP { t.Fatalf("Core online IP snapshot did not contain first client IP: %#v", liveIPs) }
+
+	pingURL := fmt.Sprintf("http://127.0.0.1:%d/ping", targetPort)
+	output, secondErr := exec.Command("curl", "--fail", "--silent", "--show-error", "--max-time", "5", "--socks5-hostname", socksB, pingURL, "-o", os.DevNull).CombinedOutput()
+	if secondErr == nil {
+		t.Fatalf("second unique device unexpectedly connected despite device_limit=1: %s", output)
+	}
+
+	// Confirm real authenticated traffic reached the Core's per-user counters.
+	statsCtx, statsCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	counters, err := queryStandaloneTraffic(statsCtx, statsAddr)
+	statsCancel()
+	if err != nil { t.Fatalf("query real traffic counters: %v", err) }
+	usage, ok := counters[userUUID]
+	if !ok || usage.Up <= 0 || usage.Down <= 0 {
+		t.Fatalf("Core user traffic counters were not populated: %#v", counters)
+	}
+	t.Logf("real client policy checks passed: upload=%s download=%s counters=%+v online_ips=%v; second unique IP rejected", uploadElapsed, downloadElapsed, usage, liveIPs["1"])
+}
+
+func startStandaloneTestCore(t *testing.T, binary, configPath string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(binary, "run", "-c", configPath)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil { t.Fatalf("start sing-box Core: %v", err) }
+	// Keep a bounded startup diagnostic available if readiness times out.
+	_ = output
+	return cmd
+}
+
+func stopStandaloneTestCore(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil { return }
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+}
+
+func waitStandaloneStatsService(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.Now().Add(15*time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, lastErr = queryStandaloneTraffic(ctx, addr)
+		cancel()
+		if lastErr == nil { return }
+		time.Sleep(100*time.Millisecond)
+	}
+	t.Fatalf("pinned Core StatsService did not become ready: %v", lastErr)
+}
+
+func startStandaloneVLESSClient(t *testing.T, binary, uuid string, serverPort int, sourceIP string) (*exec.Cmd, string) {
+	t.Helper()
+	socksPort := reserveStandaloneTCPPort(t)
+	config := map[string]any{
+		"log": map[string]any{"level":"error"},
+		"inbounds": []any{map[string]any{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":socksPort}},
+		"outbounds": []any{
+			map[string]any{"type":"vless","tag":"proxy","server":"127.0.0.1","server_port":serverPort,"uuid":uuid,"inet4_bind_address":sourceIP},
+			map[string]any{"type":"direct","tag":"direct"},
+		},
+		"route": map[string]any{"final":"proxy"},
+	}
+	raw, err := json.Marshal(config)
+	if err != nil { t.Fatal(err) }
+	path := filepath.Join(t.TempDir(), "client-"+sourceIP+".json")
+	if err := os.WriteFile(path, raw, 0600); err != nil { t.Fatal(err) }
+	if output, err := exec.Command(binary, "check", "-c", path).CombinedOutput(); err != nil {
+		t.Fatalf("validate VLESS client config for %s: %v: %s", sourceIP, err, output)
+	}
+	cmd := startStandaloneTestCore(t, binary, path)
+	waitStandaloneTCP(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(socksPort)))
+	return cmd, net.JoinHostPort("127.0.0.1", strconv.Itoa(socksPort))
+}
+
+func waitStandaloneTCP(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.Now().Add(10*time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if err == nil { _ = conn.Close(); return }
+		time.Sleep(50*time.Millisecond)
+	}
+	t.Fatalf("TCP listener %s did not become ready", addr)
 }
