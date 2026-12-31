@@ -13,7 +13,7 @@ FROM golang:1.26.11-bookworm AS adapter-builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY main.go web.go ws_client.go ./
+COPY *.go ./
 COPY web ./web
 RUN go mod tidy && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/xboard-adapter .
 
