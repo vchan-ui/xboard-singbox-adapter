@@ -102,18 +102,20 @@ XBOARD_WS_TOKEN=面板后台的server_token
 
 ## Web UI：VPS HTTPS、自定义域名与隐藏端口
 
-Web UI 默认只监听 `127.0.0.1:9090`。远程访问推荐由 VPS 上的 Nginx 提供公网 HTTPS，Adapter 继续使用 loopback HTTP 上游。这样公网 URL 不暴露 Adapter 本机端口，也不会把管理服务直接绑定到公网网卡。
+Web UI 默认只监听 `127.0.0.1:9090`。公网访问由 VPS 上的 Nginx 负责 HTTPS，Adapter 只作为本机 HTTP 上游。访问地址使用标准 443，例如 `https://my.cloudaddy.top`，不需要在 URL 中填写端口。
 
-1. 将自定义管理域名（例如 `my.cloudaddy.top`）的 DNS A/AAAA 记录指向当前 VPS。
-2. 确保 VPS 的公网 80、443 端口可达，并为该域名签发 TLS 证书（例如使用 Certbot/Let's Encrypt）。证书和私钥需要在本机可读。
+1. 将自定义管理子域名的 DNS A 记录指向当前 VPS；如配置 AAAA，也必须确保 VPS IPv6 可达。
+2. 为该域名签发证书。默认路径为 `/etc/letsencrypt/live/域名/fullchain.pem` 和 `privkey.pem`，也可提供其他已有证书路径。
 3. 在项目目录执行：
 
 ```bash
 sudo bash deploy/configure-webui.sh
 ```
 
-脚本会交互询问域名、Adapter 本机端口（默认 9090）、证书和私钥路径、Web UI 用户名及强密码，然后写入 Nginx 站点配置、检查 `nginx -t`、重启 Adapter 并 reload Nginx。公网访问使用 `https://my.cloudaddy.top`，标准 443 端口不需要写在地址中；Adapter 本机上游端口仅在 VPS 内部使用，不会显示在浏览器地址栏。若要更换域名，重新运行脚本，输入新域名并提供匹配的新证书即可，脚本会更新自己的 Nginx 站点配置。
+脚本会询问域名、Adapter 本机端口、证书路径、Web UI 用户名及强密码，然后更新 `.env`、生成独立 Nginx 虚拟主机、检查 `nginx -t`、重启 Adapter 并 reload Nginx。Adapter 本机端口可以自定义，但只绑定 loopback，不会显示在浏览器地址栏，也不能开放公网。
 
-脚本不会自动修改 DNS、申请/续期证书、开放云安全组或系统防火墙，也不会覆盖其他 Nginx 站点。请勿将 Adapter 上游端口对公网开放。若 VPS 已有占用 80/443 的 Nginx 配置，需要先规划好现有站点与该管理域名的虚拟主机，避免重复默认站点冲突。
+更换域名时，先将新域名解析到这台 VPS 并准备好匹配的新证书，再次运行脚本输入新域名即可。脚本更新的是专用 `xboard-adapter-webui.conf`，不需要重新编译 Adapter，也不会主动覆盖 Xboard 主站配置。
 
-Docker Compose 部署也使用相同架构：保持 `WEB_ADDR=127.0.0.1:9090`，由宿主机 Nginx 反向代理到该本机端口；证书由宿主机 Nginx 使用，不需要挂载到 Adapter 容器。
+脚本不会自动修改 DNS、申请或续期证书、开放云安全组或系统防火墙。若 VPS 的公网 80 端口不可用（例如存在端口转发），请使用 DNS-01 或现有证书签发方式。公网只开放 Nginx 所需端口，禁止开放 Adapter 上游端口和 Stats API。
+
+Docker Compose 部署也可使用相同架构：保持 `WEB_ADDR=127.0.0.1:9090`，由宿主机 Nginx 反向代理到该本机端口；TLS 证书由宿主机 Nginx 使用，不需要挂载到 Adapter 容器。
