@@ -146,6 +146,20 @@ Important boundaries:
 - Quota/expiry enforcement changes the local user state and generated inbound user list. Enforcement is only active after the generated config is successfully applied; the persisted pending marker causes retries if that step fails.
 - GitHub Actions run #443 passed Linux amd64/arm64, Windows amd64, Windows installer validation, and Docker Compose build/runtime smoke; Release was skipped. VPS acceptance and real client interoperability remain later validation steps.
 
+### Stage 4.5.2 — real Core policy RPC integration (implementation added; CI pending)
+
+The first real-Core integration pass addresses an enforcement gap found during source-level review of the pinned fork:
+
+- `SyncDeviceLimits` updates only per-user limits. The Core admission controller intentionally fails open until it receives a fresh device/IP snapshot through `SyncDeviceState`; therefore sending limits alone did not activate standalone device-count enforcement.
+- The standalone worker now queries the Core's live `QueryOnlineIPs` snapshot, maps UUIDs back to local user IDs, and sends `SyncDeviceState` with the current per-user IP set and device limit. If the online-IP query fails, it falls back to `SyncDeviceLimits` without fabricating a fresh snapshot.
+- Speed policies continue to use `SyncUserSpeedLimits`.
+- Added a conditional integration test that starts the exact pinned sing-box binary built by CI and exercises `QueryStats`, `QueryOnlineIPs`, `SyncUserSpeedLimits`, `SyncDeviceState`, and `SyncDeviceLimits` over the real Core gRPC server. The test is wired into the Linux amd64 pinned-Core CI validation step.
+
+Validation boundary:
+- The new integration test and full build matrix have been committed but have not yet completed CI at the time of this documentation update.
+- This verifies that the real Core accepts the adapter's RPC calls and that its configured callbacks are reachable. It does not yet simulate authenticated client traffic, prove actual Mbps shaping or device-limit rejection, or verify non-empty per-user traffic counters and online IPs from a real session.
+- VPS deployment and client acceptance remain explicitly pending; no existing VPS service is changed by this stage.
+
 ### Stage 4.4 — standalone Core lifecycle and runtime status (implemented; CI verified)
 
 Implemented:
