@@ -30,6 +30,12 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			"config_validation": true,
 			"config_apply": true,
 			"config_rollback": true,
+			"traffic_accounting": true,
+			"quota_enforcement": true,
+			"expiry_enforcement": true,
+			"speed_limit_enforcement": true,
+			"device_limit_enforcement": true,
+			"online_ip_sync": true,
 		})
 	})
 	mux.HandleFunc("/api/local/usage", func(w http.ResponseWriter, r *http.Request) {
