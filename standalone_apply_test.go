@@ -9,6 +9,11 @@ import (
 	"testing"
 )
 
+func sameFileContent(path string, expected []byte) bool {
+	actual, err := os.ReadFile(path)
+	return err == nil && string(actual) == string(expected)
+}
+
 func TestApplyConfigTransactionBacksUpAndInstalls(t *testing.T) {
 	dir := t.TempDir()
 	active := filepath.Join(dir, "config.json")
