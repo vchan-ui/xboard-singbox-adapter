@@ -116,6 +116,8 @@ sudo bash deploy/configure-webui.sh
 
 更换域名时，先将新域名解析到这台 VPS 并准备好匹配的新证书，再次运行脚本输入新域名即可。脚本更新的是专用 `xboard-adapter-webui.conf`，不需要重新编译 Adapter，也不会主动覆盖 Xboard 主站配置。
 
+配置助手会优先识别 aaPanel 的 `/www/server/panel/vhost/nginx/` 站点目录；普通 Debian/Ubuntu Nginx 则使用 `sites-available` 或 `conf.d`。
+
 脚本不会自动修改 DNS、申请或续期证书、开放云安全组或系统防火墙。若 VPS 的公网 80 端口不可用（例如存在端口转发），请使用 DNS-01 或现有证书签发方式。公网只开放 Nginx 所需端口，禁止开放 Adapter 上游端口和 Stats API。
 
 Docker Compose 部署也可使用相同架构：保持 `WEB_ADDR=127.0.0.1:9090`，由宿主机 Nginx 反向代理到该本机端口；TLS 证书由宿主机 Nginx 使用，不需要挂载到 Adapter 容器。
