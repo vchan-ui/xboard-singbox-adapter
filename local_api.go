@@ -20,9 +20,9 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		if r.Method != http.MethodGet { methodNotAllowed(w); return }
 		writeJSON(w, map[string]any{
 			"mode": "standalone",
-			"protocols": []string{"vless", "trojan", "hysteria2", "shadowsocks", "vmess", "tuic", "anytls", "socks"},
-			"transports": []string{"tcp", "ws", "grpc", "httpupgrade"},
-			"tls_modes": []string{"none", "tls", "reality"},
+			"model_protocols": []string{"vless", "trojan", "hysteria2", "shadowsocks", "vmess", "tuic", "anytls", "socks"},
+			"implemented_protocols": []string{},
+			"implemented_transports": []string{},
 			"config_apply": false,
 		})
 	})
