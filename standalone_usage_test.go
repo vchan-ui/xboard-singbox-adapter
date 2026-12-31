@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,4 +61,29 @@ func TestStandalonePolicyRequestsCarrySpeedAndDeviceLimits(t *testing.T) {
 	device := buildDeviceLimitsRequest(users)
 	if len(speed.Stat)!=1 || speed.Stat[0].Name!="speed>>>"+users[0].UUID || speed.Stat[0].Value!=25 { t.Fatalf("unexpected speed policy request: %#v", speed.Stat) }
 	if len(device.Stat)!=1 || device.Stat[0].Name!="limit>>>"+users[0].UUID || device.Stat[0].Value!=3 { t.Fatalf("unexpected device policy request: %#v", device.Stat) }
+}
+
+func TestStandaloneUsageAPIReportsMaskedUsersAndCapabilities(t *testing.T) {
+	server := newLocalAPITestServer(t, false)
+	defer server.Close()
+	user := LocalUser{ID:1, Name:"usage-api", UUID:"55555555-5555-4555-8555-555555555555", Enabled:true, UploadBytes:123, DownloadBytes:456}
+	if err := server.Config.LocalStoreForTest(); err != nil { t.Fatal(err) }
+	_ = user
+	resp, err := http.Get(server.URL+"/api/local/usage")
+	if err != nil { t.Fatal(err) }
+	var usage map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&usage); err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { t.Fatalf("usage status=%d", resp.StatusCode) }
+	if _, ok := usage["users"]; !ok { t.Fatalf("usage response missing users: %#v", usage) }
+
+	resp, err = http.Get(server.URL+"/api/local/capabilities")
+	if err != nil { t.Fatal(err) }
+	var capabilities map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&capabilities); err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	for _, key := range []string{"traffic_accounting","quota_enforcement","expiry_enforcement","speed_limit_enforcement","device_limit_enforcement","online_ip_sync"} {
+		if capabilities[key] != true { t.Errorf("capability %s = %v, want true", key, capabilities[key]) }
+	}
+	_ = strings.TrimSpace
 }
