@@ -3,8 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -64,18 +64,27 @@ func TestStandalonePolicyRequestsCarrySpeedAndDeviceLimits(t *testing.T) {
 }
 
 func TestStandaloneUsageAPIReportsMaskedUsersAndCapabilities(t *testing.T) {
-	server := newLocalAPITestServer(t, false)
-	defer server.Close()
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "api-local.json"))
+	if err != nil { t.Fatal(err) }
 	user := LocalUser{ID:1, Name:"usage-api", UUID:"55555555-5555-4555-8555-555555555555", Enabled:true, UploadBytes:123, DownloadBytes:456}
-	if err := server.Config.LocalStoreForTest(); err != nil { t.Fatal(err) }
-	_ = user
+	if err := store.Update(func(data *LocalStoreData) error { data.Users = append(data.Users, user); data.NextUserID = 2; return nil }); err != nil { t.Fatal(err) }
+	a := &Adapter{cfg:Settings{XboardEnabled:false}, localStore:store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
 	resp, err := http.Get(server.URL+"/api/local/usage")
 	if err != nil { t.Fatal(err) }
 	var usage map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&usage); err != nil { t.Fatal(err) }
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK { t.Fatalf("usage status=%d", resp.StatusCode) }
-	if _, ok := usage["users"]; !ok { t.Fatalf("usage response missing users: %#v", usage) }
+	items, ok := usage["users"].([]any)
+	if !ok || len(items)!=1 { t.Fatalf("usage response missing user: %#v", usage) }
+	item := items[0].(map[string]any)
+	masked := item["user"].(map[string]any)
+	if masked["uuid"] != "" { t.Fatalf("credential leaked in usage response: %#v", masked) }
 
 	resp, err = http.Get(server.URL+"/api/local/capabilities")
 	if err != nil { t.Fatal(err) }
@@ -85,5 +94,4 @@ func TestStandaloneUsageAPIReportsMaskedUsersAndCapabilities(t *testing.T) {
 	for _, key := range []string{"traffic_accounting","quota_enforcement","expiry_enforcement","speed_limit_enforcement","device_limit_enforcement","online_ip_sync"} {
 		if capabilities[key] != true { t.Errorf("capability %s = %v, want true", key, capabilities[key]) }
 	}
-	_ = strings.TrimSpace
 }
