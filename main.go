@@ -93,6 +93,7 @@ type Adapter struct {
 	localStore     *LocalStore
 	api            *XClient
 	mu             sync.Mutex
+	applyMu        sync.Mutex
 	users          []User
 	config         ConfigResponse
 	lastConfigHash string
