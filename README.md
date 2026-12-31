@@ -16,7 +16,8 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 当前实现包括：
 
-- 调用 Xboard UniProxy `config` 和 `user` API，读取当前节点配置及用户。
+- 调用 Xboard UniProxy `config` 和 `user` API，读取当前节点配置及用户（仅 `XBOARD_ENABLED=true` 时）。
+- **独立 WebUI 模式**：设置 `XBOARD_ENABLED=false` 后无需 Xboard 地址、Token 或 Node ID；只启动 WebUI，不执行面板同步。
 - 根据节点类型生成 sing-box inbound 配置。
 - 先运行 `sing-box check` 校验候选配置，再替换配置并启动 / 重启 sing-box。
 - 启用 sing-box V2Ray API 用户级统计，并将 UUID 对应到 Xboard 用户 ID。
@@ -257,7 +258,8 @@ sudo bash deploy/configure-webui.sh
 
 | 变量 | 说明 |
 |---|---|
-| `XBOARD_BASE_URL` | 面板基础 URL，不带 UniProxy API 路径 |
+| `XBOARD_ENABLED` | 是否启用 Xboard 联动，默认 `true`；独立 WebUI 模式设为 `false` |
+| `XBOARD_BASE_URL` | 面板基础 URL，不带 UniProxy API 路径；独立模式留空 |
 | `XBOARD_SERVER_TOKEN` | Xboard 服务端 Token，必须保密 |
 | `XBOARD_NODE_ID` | 当前 VPS 对应节点 ID |
 | `XBOARD_NODE_TYPE` | `vless` / `trojan` / `hysteria` / `socks` / `shadowsocks` / `vmess` / `tuic` / `anytls` |
