@@ -29,7 +29,7 @@ if [[ "$*" == *" ps -q "* || "$*" == *" ps -q" ]]; then
   exit 0
 fi
 if [[ "$*" == *"up -d --force-recreate"* ]]; then
-  echo recreated >> "$FAKE_DOCKER_LOG"
+  printf "%s\n" "$*" >> "$FAKE_DOCKER_LOG"
   exit 0
 fi
 exit 0
