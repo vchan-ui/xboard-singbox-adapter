@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"time"
 )
 
@@ -28,11 +29,15 @@ func GenerateStandaloneConfig(data LocalStoreData, statsAddr string) ([]byte, er
 	if err := validateLocalStoreData(data); err != nil {
 		return nil, err
 	}
+	if net.ParseIP(strings.TrimSpace(node.Listen)) == nil {
+		return nil, errors.New("listen must be an IP address")
+	}
 	if statsAddr == "" {
 		statsAddr = "127.0.0.1:10085"
 	}
-	host, _, err := net.SplitHostPort(statsAddr)
-	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+	host, portText, err := net.SplitHostPort(statsAddr)
+	port, portErr := strconv.Atoi(portText)
+	if err != nil || portErr != nil || port < 1 || port > 65535 || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 		return nil, errors.New("stats address must be a loopback host and port")
 	}
 
@@ -114,8 +119,11 @@ func applyStandaloneTransport(inbound map[string]any, node *LocalNodeConfig) err
 		if path := optionString(settings, "path"); path != "" {
 			transport["path"] = path
 		}
-		if headers, ok := settings["headers"].(map[string]any); ok && len(headers) > 0 {
-			transport["headers"] = headers
+		if rawHeaders, exists := settings["headers"]; exists {
+			headers, ok := rawHeaders.(map[string]any)
+			if !ok { return errors.New("WebSocket headers must be a JSON object") }
+			for key, value := range headers { if _, ok := value.(string); !ok { return fmt.Errorf("WebSocket header %q must be a string", key) } }
+			if len(headers) > 0 { transport["headers"] = headers }
 		}
 		inbound["transport"] = transport
 	case "grpc":
