@@ -74,6 +74,28 @@ func TestGenerateStandaloneConfigRejectsUnsupportedOrUnsafeCombinations(t *testi
 	}
 }
 
+func TestGenerateStandaloneConfigRejectsInvalidAddressesAndSettings(t *testing.T) {
+	tests := []struct {
+		name string
+		stats string
+		mutate func(*LocalNodeConfig)
+		want string
+	}{
+		{"non-IP listen", "", func(n *LocalNodeConfig) { n.Listen = "example.com" }, "listen must be an IP address"},
+		{"non-loopback stats", "0.0.0.0:10085", func(n *LocalNodeConfig) {}, "stats address must be a loopback"},
+		{"invalid WebSocket headers", "", func(n *LocalNodeConfig) { n.TransportSettings["headers"] = "not-an-object" }, "WebSocket headers must be a JSON object"},
+		{"unknown transport option", "", func(n *LocalNodeConfig) { n.TransportSettings["early_data"] = 1 }, "unsupported field"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := sampleStandaloneData()
+			tt.mutate(data.Node)
+			_, err := GenerateStandaloneConfig(data, tt.stats)
+			if err == nil || !strings.Contains(err.Error(), tt.want) { t.Fatalf("error=%v, want substring %q", err, tt.want) }
+		})
+	}
+}
+
 func TestStandalonePreviewRedactsCredentialsAndDoesNotApply(t *testing.T) {
 	store, err := openLocalStore(filepath.Join(t.TempDir(), "local.json"))
 	if err != nil { t.Fatal(err) }
