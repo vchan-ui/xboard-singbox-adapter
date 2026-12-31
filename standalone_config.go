@@ -17,6 +17,11 @@ func GenerateStandaloneConfig(data LocalStoreData, statsAddr string) ([]byte, er
 		return nil, errors.New("standalone node configuration is not saved")
 	}
 	node := data.Node
+	switch node.Protocol {
+	case "vless", "vmess", "trojan", "socks":
+	default:
+		return nil, fmt.Errorf("protocol %q is modeled but not yet implemented by the standalone config generator", node.Protocol)
+	}
 	if !node.Enabled {
 		return nil, errors.New("standalone node is disabled")
 	}
