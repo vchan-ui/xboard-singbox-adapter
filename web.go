@@ -67,6 +67,8 @@ func startWeb(a *Adapter) error {
 		running := a.child != nil
 		status := map[string]any{
 			"version": "v0.4.0", "running": running, "manually_stopped": a.manualStopped,
+			"run_mode": map[bool]string{true: "xboard", false: "standalone"}[a.cfg.XboardEnabled],
+			"xboard_enabled": a.cfg.XboardEnabled,
 			"node_id": a.cfg.NodeID, "node_type": a.cfg.NodeType,
 			"panel": a.cfg.BaseURL, "listen_port": a.config.ServerPort,
 			"users": len(a.users), "poll_seconds": a.cfg.PollSeconds,
@@ -89,6 +91,10 @@ func startWeb(a *Adapter) error {
 	})
 	mux.HandleFunc("/api/sync", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		if err := requireXboardMode(a); err != nil {
+			writeJSONStatus(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 		if err := a.syncOnce(); err != nil {
 			a.mu.Lock(); a.lastError = err.Error(); a.mu.Unlock()
 			writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "error": redactSecrets(err.Error())})
@@ -98,6 +104,10 @@ func startWeb(a *Adapter) error {
 	})
 	mux.HandleFunc("/api/start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		if err := requireXboardMode(a); err != nil {
+			writeJSONStatus(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 		a.syncMu.Lock()
 		defer a.syncMu.Unlock()
 		a.mu.Lock()
@@ -125,6 +135,10 @@ func startWeb(a *Adapter) error {
 	})
 	mux.HandleFunc("/api/restart", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		if err := requireXboardMode(a); err != nil {
+			writeJSONStatus(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 		a.syncMu.Lock()
 		defer a.syncMu.Unlock()
 		a.mu.Lock()
@@ -204,4 +218,11 @@ func sumTraffic(last map[string]Counters, upload bool) int64 {
 	var total int64
 	for _, c := range last { if upload { total += c.Up } else { total += c.Down } }
 	return total
+}
+
+func requireXboardMode(a *Adapter) error {
+	if a == nil || !a.cfg.XboardEnabled {
+		return errors.New("该操作需要启用 Xboard 联动；独立 WebUI 模式暂不提供节点配置编辑和 sing-box 启停功能")
+	}
+	return nil
 }
