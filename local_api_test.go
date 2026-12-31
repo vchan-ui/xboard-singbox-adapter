@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -159,5 +161,10 @@ func TestLocalConfigPreservesSecretsAcrossReadAndUpdate(t *testing.T) {
 	second := put(`{"name":"edge-renamed","protocol":"vless","listen":"::","listen_port":443,"transport":"ws","tls_mode":"tls","tls_settings":{"private_key":"[write-only]","server_name":"edge.example.com"},"transport_settings":{"path":"/changed"}}`)
 	if second.StatusCode != http.StatusOK { t.Fatalf("update config status %d", second.StatusCode) }
 	second.Body.Close()
-	
+	if got := store.Snapshot().Node.TLSSettings["private_key"]; got != "original-secret" {
+		t.Fatalf("stored private key was overwritten: %#v", got)
+	}
+	if got := store.Snapshot().Node.TransportSettings["path"]; got != "/changed" {
+		t.Fatalf("transport settings were not updated: %#v", got)
+	}
 }
