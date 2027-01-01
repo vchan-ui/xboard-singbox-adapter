@@ -203,6 +203,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 				user = LocalUser{ID:data.NextUserID, Name:input.Name, UUID:uuid, Enabled:enabled, ExpiresAt:input.ExpiresAt, QuotaBytes:input.QuotaBytes, SpeedLimit:input.SpeedLimit, DeviceLimit:input.DeviceLimit, CreatedAt:now, UpdatedAt:now}
 				data.NextUserID++
 				data.Users = append(data.Users, user)
+				data.PolicyApplyPending = true
 				return nil
 			}); err != nil { localAPIError(w, http.StatusUnprocessableEntity, err); return }
 			writeJSONStatus(w, http.StatusCreated, map[string]any{"ok":true, "user":maskedLocalUser(user), "credential":uuid})
@@ -220,7 +221,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			uuid, err := newLocalUUID(); if err != nil { localAPIError(w,500,err); return }
 			found := false
 			err = a.localStore.Update(func(data *LocalStoreData) error {
-				for i:=range data.Users { if data.Users[i].ID==id { data.Users[i].UUID=uuid; data.Users[i].UpdatedAt=time.Now().UTC(); found=true; return nil } }
+				for i:=range data.Users { if data.Users[i].ID==id { data.Users[i].UUID=uuid; data.Users[i].UpdatedAt=time.Now().UTC(); data.PolicyApplyPending=true; found=true; return nil } }
 				return errors.New("local user not found")
 			})
 			if err != nil {
@@ -235,13 +236,15 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 		case http.MethodPut:
 			var input struct { Name *string `json:"name"`; Enabled *bool `json:"enabled"`; ExpiresAt json.RawMessage `json:"expires_at"`; QuotaBytes *int64 `json:"quota_bytes"`; SpeedLimit *int64 `json:"speed_limit_mbps"`; DeviceLimit *int `json:"device_limit"` }
 			if err:=decodeLocalJSON(w,r,&input); err!=nil { localAPIError(w,400,err); return }
+			if input.Name != nil { name := strings.TrimSpace(*input.Name); if name == "" || len(name) > 128 { localAPIError(w,422,errors.New("name must contain 1-128 characters")); return } }
+			if (input.QuotaBytes != nil && *input.QuotaBytes < 0) || (input.SpeedLimit != nil && *input.SpeedLimit < 0) || (input.DeviceLimit != nil && *input.DeviceLimit < 0) { localAPIError(w,422,errors.New("limits must not be negative")); return }
 			var updated LocalUser
 			found := false
 			err := a.localStore.Update(func(data *LocalStoreData) error {
 				for i:=range data.Users { if data.Users[i].ID==id {
 					u:=&data.Users[i]
-					if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name) }
-					if input.Enabled!=nil { u.Enabled=*input.Enabled }
+					if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name); data.PolicyApplyPending=true }
+					if input.Enabled!=nil { u.Enabled=*input.Enabled; data.PolicyApplyPending=true }
 					if len(input.ExpiresAt)>0 {
 						if strings.TrimSpace(string(input.ExpiresAt)) == "null" { u.ExpiresAt=nil } else {
 							var expiry time.Time
@@ -264,6 +267,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			err := a.localStore.Update(func(data *LocalStoreData) error {
 				for i:=range data.Users { if data.Users[i].ID==id {
 					data.Users=append(data.Users[:i],data.Users[i+1:]...)
+					data.PolicyApplyPending=true
 					found=true; return nil
 				} }
 				return errors.New("local user not found")
