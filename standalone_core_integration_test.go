@@ -260,8 +260,11 @@ func TestStandaloneCoreClientTrafficPolicies(t *testing.T) {
 	if !ok || usage.Up <= 0 || usage.Down <= 0 {
 		t.Fatalf("Core user traffic counters were not populated: %#v", counters)
 	}
-	if _, err := adapter.accountStandaloneUsage(counters, true, time.Now().UTC()); err != nil {
-		t.Fatalf("persist real client traffic counters: %v", err)
+	// Run the same worker policy-sync path used in production so the API
+	// status reflects a real successful Core policy synchronization, not a
+	// test-only status fixture.
+	if err := adapter.syncStandalonePolicies(context.Background()); err != nil {
+		t.Fatalf("sync real Core user policies and account traffic: %v", err)
 	}
 	usageMux := http.NewServeMux()
 	registerLocalAPI(usageMux, adapter)
@@ -277,9 +280,16 @@ func TestStandaloneCoreClientTrafficPolicies(t *testing.T) {
 			OnlineIPs []string `json:"online_ips"`
 		} `json:"users"`
 		CoreRunning bool `json:"core_running"`
+		PolicyApplyPending bool `json:"policy_apply_pending"`
+		PolicySyncUpdatedAt time.Time `json:"policy_sync_updated_at"`
+		PolicySyncError string `json:"policy_sync_error"`
+		OnlineError string `json:"online_error"`
 	}
 	if err := json.NewDecoder(usageResponse.Body).Decode(&apiUsage); err != nil { t.Fatal(err) }
 	if !apiUsage.CoreRunning || len(apiUsage.Users) != 1 { t.Fatalf("live usage API state mismatch: %#v", apiUsage) }
+	if apiUsage.PolicyApplyPending || apiUsage.PolicySyncUpdatedAt.IsZero() || apiUsage.PolicySyncError != "" || apiUsage.OnlineError != "" {
+		t.Fatalf("usage API did not expose successful live policy sync state: pending=%v synced_at=%s sync_error=%q online_error=%q", apiUsage.PolicyApplyPending, apiUsage.PolicySyncUpdatedAt, apiUsage.PolicySyncError, apiUsage.OnlineError)
+	}
 	apiUser := apiUsage.Users[0].User
 	if apiUser.UUID != "" || apiUser.UploadBytes <= 0 || apiUser.DownloadBytes <= 0 {
 		t.Fatalf("live usage API did not expose safe persisted traffic totals: %#v", apiUser)
