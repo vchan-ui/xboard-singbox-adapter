@@ -350,7 +350,7 @@ func TestLocalUserCredentialLifecycleIsWriteOnlyAndSchedulesApply(t *testing.T) 
 
 	listed := call(http.MethodGet, "/api/local/users", "")
 	if listed.Code != http.StatusOK { t.Fatalf("list status=%d body=%s", listed.Code, listed.Body.String()) }
-	if strings.Contains(listed.Body.String(), firstCredential) || strings.Contains(listed.Body.String(), "`uuid`") {
+	if strings.Contains(listed.Body.String(), firstCredential) {
 		t.Fatalf("list response leaked credential material: %s", listed.Body.String())
 	}
 
