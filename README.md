@@ -18,6 +18,8 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 
 - 调用 Xboard UniProxy `config` 和 `user` API，读取当前节点配置及用户（仅 `XBOARD_ENABLED=true` 时）。
 - **独立 WebUI 模式**：设置 `XBOARD_ENABLED=false` 后无需 Xboard 地址、Token 或 Node ID；只启动 WebUI，不执行面板同步。
+- **独立管理台能力与配置**：页面首次打开自动读取已保存节点；协议和传输选项由 `/api/local/capabilities` 提供，只显示独立配置生成器已实现的 VLESS、VMess、Trojan、SOCKS 及其支持组合。
+- **独立用户管理生效机制**：新增、删除、凭据轮换及名称/启用状态变更会标记配置待应用，由后台 worker 安全更新本面板管理的 Core；配额、到期、限速和设备限制继续通过后台策略流程处理。用户页打开时定期刷新流量和在线 IP。
 - 根据节点类型生成 sing-box inbound 配置。
 - **独立模式 Core 进程恢复（开发分支）**：后台 worker 检测 Adapter 自己管理的 sing-box 子进程意外退出，在节点仍启用且未被手动停止时自动重启；连续启动失败采用 10 秒起步、最高 5 分钟的指数退避。不会接管或重启外部 systemd 管理的 Core。
 - **恢复回归测试**：CI 使用固定版本的真实 sing-box Core 验证意外退出后自动恢复、通过 Web API 手动停止后不自动拉起，以及节点禁用时不启动 Core；配置应用失败和回滚失败时也验证旧进程恢复。上述测试通过前仅视为开发实现，VPS 长期运行仍待实测。
@@ -33,7 +35,7 @@ Cedar 2025 / Xboard 2025 的多协议节点适配器。每台 VPS 部署一个 A
 - **在线 IP 与设备准入（代码已接入）**：本节点在线 IP 通过 UniProxy `/alive` 上报；WebSocket 客户端接收全局设备快照。Core 对 TCP / UDP 路由按用户 UUID 与来源 IP 去重，并用节点内 reservation 防止同节点并发绕过限制；快照超过 90 秒会 fail-open。Xboard 当前接口不是跨节点原子预留，多节点同时出现新 IP 时仍可能短暂超限，不能宣称强一致。
 - **节点资源状态上报**：已实现 Cedar/Xboard UniProxy `/status`（CPU、内存、Swap、磁盘）。上述资源上报、设备准入及限速仍需在真实面板和 VPS 上完成端到端验收。
 - 各协议真实握手、各协议下 V2Ray API 用户流量归属、真实限速速率、设备上限边界、断线重连和长期运行恢复仍需逐一联调。
-- 本项目不提供用户管理面板、订阅转换服务或证书签发服务。
+- 本项目不替代 Cedar/Xboard 面板后台；独立模式提供本地节点与用户管理，不提供订阅转换服务或证书签发服务。
 
 ## 开发分支验收边界
 
