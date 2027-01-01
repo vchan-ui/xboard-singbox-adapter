@@ -486,3 +486,146 @@ func TestStandaloneCoreAutomaticRecovery(t *testing.T) {
 		if adapter.isSingBoxRunning() { _ = adapter.stopManagedSingBox(); t.Fatal("automatic recovery started Core for a disabled node") }
 	})
 }
+
+
+// TestStandaloneConfigAPIEndToEnd exercises the public standalone config
+// endpoints against the pinned sing-box binary: validate, confirmed apply,
+// reconfigure/restart, and confirmed rollback.
+func TestStandaloneConfigAPIEndToEnd(t *testing.T) {
+	binary := os.Getenv("SINGBOX_BIN")
+	if binary == "" {
+		t.Skip("SINGBOX_BIN is not set; CI runs this against the pinned Core binary")
+	}
+	if _, err := os.Stat(binary); err != nil {
+		t.Fatalf("SINGBOX_BIN is unavailable: %v", err)
+	}
+
+	firstPort := reserveStandaloneTCPPort(t)
+	secondPort := reserveStandaloneTCPPort(t)
+	statsPort := reserveStandaloneTCPPort(t)
+	statsAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(statsPort))
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "api-e2e-store.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "sing-box.json")
+	a := &Adapter{
+		cfg: Settings{
+			XboardEnabled: false,
+			SingBoxBin: binary,
+			ConfigPath: configPath,
+			StatsAddr: statsAddr,
+		},
+		localStore: store,
+	}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	saveNode := func(port int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"name":"api-e2e-node","enabled":true,"protocol":"vless","listen":"127.0.0.1","listen_port":%d,"transport":"tcp","tls_mode":"none"}`, port)
+		rec := call(http.MethodPut, "/api/local/config", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save node on port %d: status=%d body=%s", port, rec.Code, rec.Body.String())
+		}
+	}
+	assertEndpoint := func(method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := call(method, path, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status=%d want=%d body=%s", method, path, rec.Code, want, rec.Body.String())
+		}
+		return rec
+	}
+	saveNode(firstPort)
+	assertEndpoint(http.MethodPost, "/api/local/users", `{"name":"api-e2e-user"}`, http.StatusCreated)
+
+	validate := assertEndpoint(http.MethodGet, "/api/local/config/validate", "", http.StatusOK)
+	var validation struct {
+		Valid bool `json:"valid"`
+		Checked bool `json:"checked"`
+		Applied bool `json:"applied"`
+	}
+	if err := json.Unmarshal(validate.Body.Bytes(), &validation); err != nil {
+		t.Fatal(err)
+	}
+	if !validation.Valid || !validation.Checked || validation.Applied {
+		t.Fatalf("unexpected validation response: %+v", validation)
+	}
+	assertEndpoint(http.MethodPost, "/api/local/config/apply", `{"confirm":false}`, http.StatusUnprocessableEntity)
+	applied := assertEndpoint(http.MethodPost, "/api/local/config/apply", `{"confirm":true}`, http.StatusOK)
+	var applyResult struct {
+		Applied bool `json:"applied"`
+		Running bool `json:"running"`
+		RollbackAvailable bool `json:"rollback_available"`
+	}
+	if err := json.Unmarshal(applied.Body.Bytes(), &applyResult); err != nil {
+		t.Fatal(err)
+	}
+	if !applyResult.Applied || !applyResult.Running || applyResult.RollbackAvailable {
+		t.Fatalf("unexpected initial apply response: %+v", applyResult)
+	}
+	defer func() {
+		if a.isSingBoxRunning() {
+			_ = a.stopManagedSingBox()
+		}
+	}()
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneAPIConfigPort(t, configPath, firstPort)
+
+	saveNode(secondPort)
+	secondApply := assertEndpoint(http.MethodPost, "/api/local/config/apply", `{"confirm":true}`, http.StatusOK)
+	if err := json.Unmarshal(secondApply.Body.Bytes(), &applyResult); err != nil {
+		t.Fatal(err)
+	}
+	if !applyResult.Applied || !applyResult.Running || !applyResult.RollbackAvailable {
+		t.Fatalf("unexpected re-apply response: %+v", applyResult)
+	}
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneAPIConfigPort(t, configPath, secondPort)
+
+	assertEndpoint(http.MethodPost, "/api/local/config/rollback", `{"confirm":false}`, http.StatusUnprocessableEntity)
+	rolledBack := assertEndpoint(http.MethodPost, "/api/local/config/rollback", `{"confirm":true}`, http.StatusOK)
+	var rollbackResult struct {
+		RolledBack bool `json:"rolled_back"`
+		Running bool `json:"running"`
+		RollbackAvailable bool `json:"rollback_available"`
+	}
+	if err := json.Unmarshal(rolledBack.Body.Bytes(), &rollbackResult); err != nil {
+		t.Fatal(err)
+	}
+	if !rollbackResult.RolledBack || !rollbackResult.Running || !rollbackResult.RollbackAvailable {
+		t.Fatalf("unexpected rollback response: %+v", rollbackResult)
+	}
+	waitStandaloneStatsService(t, statsAddr)
+	assertStandaloneAPIConfigPort(t, configPath, firstPort)
+	assertStandaloneAPIConfigPort(t, configPath+".backup", secondPort)
+}
+
+func assertStandaloneAPIConfigPort(t *testing.T, path string, want int) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config %s: %v", path, err)
+	}
+	var config struct {
+		Inbounds []struct {
+			ListenPort int `json:"listen_port"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatalf("decode config %s: %v", path, err)
+	}
+	if len(config.Inbounds) != 1 || config.Inbounds[0].ListenPort != want {
+		t.Fatalf("config %s listen_port mismatch: got=%+v want=%d", path, config.Inbounds, want)
+	}
+}
