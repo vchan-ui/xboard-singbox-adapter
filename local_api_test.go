@@ -261,6 +261,18 @@ func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
 		if updated.Code != http.StatusOK { t.Fatalf("%s update status=%d body=%s", tc.name, updated.Code, updated.Body.String()) }
 		if !store.Snapshot().PolicyApplyPending { t.Errorf("%s update did not schedule active Core policy/config refresh", tc.name) }
 	}
+	usage := call(http.MethodGet, "/api/local/usage", "")
+	if usage.Code != http.StatusOK { t.Fatalf("usage status=%d body=%s", usage.Code, usage.Body.String()) }
+	var usageResponse struct {
+		Users []struct { User LocalUser `json:"user"` } `json:"users"`
+	}
+	if err := json.NewDecoder(usage.Body).Decode(&usageResponse); err != nil { t.Fatal(err) }
+	if len(usageResponse.Users) != 1 { t.Fatalf("usage returned %d users, want 1", len(usageResponse.Users)) }
+	gotUser := usageResponse.Users[0].User
+	if gotUser.UUID != "" || gotUser.QuotaBytes != 2048 || gotUser.SpeedLimit != 25 || gotUser.DeviceLimit != 2 || gotUser.ExpiresAt == nil {
+		t.Fatalf("usage endpoint did not expose safe updated user state: %#v", gotUser)
+	}
+
 	resetPending()
 	invalid := call(http.MethodPut, "/api/local/users/1", `{"quota_bytes":-1}`)
 	if invalid.Code != http.StatusUnprocessableEntity { t.Fatalf("negative limit update status=%d, want 422", invalid.Code) }
