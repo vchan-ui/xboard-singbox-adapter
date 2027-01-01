@@ -251,10 +251,11 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 							if err := json.Unmarshal(input.ExpiresAt, &expiry); err != nil { return fmt.Errorf("expires_at must be an RFC3339 timestamp or null: %w", err) }
 							u.ExpiresAt=&expiry
 						}
+						data.PolicyApplyPending=true
 					}
-					if input.QuotaBytes!=nil { u.QuotaBytes=*input.QuotaBytes }
-					if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit }
-					if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit }
+					if input.QuotaBytes!=nil { u.QuotaBytes=*input.QuotaBytes; data.PolicyApplyPending=true }
+					if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit; data.PolicyApplyPending=true }
+					if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit; data.PolicyApplyPending=true }
 					u.UpdatedAt=time.Now().UTC()
 					updated=*u; found=true; return nil
 				} }
