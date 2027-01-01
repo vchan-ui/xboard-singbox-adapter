@@ -198,3 +198,27 @@ func TestLocalUserExpiryCanBeCleared(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK { t.Fatalf("clear expiry status %d", resp.StatusCode) }
 }
+
+func TestLocalCapabilitiesDescribeImplementedStandaloneOptions(t *testing.T) {
+	s := newLocalAPITestServer(t, false)
+	defer s.Close()
+	resp, err := http.Get(s.URL + "/api/local/capabilities")
+	if err != nil { t.Fatal(err) }
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK { t.Fatalf("capabilities status=%d", resp.StatusCode) }
+	var got struct {
+		ImplementedProtocols []string `json:"implemented_protocols"`
+		ImplementedCombinations map[string][]string `json:"implemented_combinations"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil { t.Fatal(err) }
+	wantProtocols := []string{"vless", "vmess", "trojan", "socks"}
+	if strings.Join(got.ImplementedProtocols, ",") != strings.Join(wantProtocols, ",") {
+		t.Fatalf("implemented protocols = %v, want %v", got.ImplementedProtocols, wantProtocols)
+	}
+	if strings.Join(got.ImplementedCombinations["socks"], ",") != "tcp" {
+		t.Fatalf("SOCKS transports = %v, want [tcp]", got.ImplementedCombinations["socks"])
+	}
+	if len(got.ImplementedCombinations["vless"]) != 4 {
+		t.Fatalf("VLESS transports = %v, want four implemented transports", got.ImplementedCombinations["vless"])
+	}
+}
