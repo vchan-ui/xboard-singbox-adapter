@@ -146,6 +146,17 @@ jobs:
       - name: Checkout adapter
         uses: actions/checkout@v4
 
+      - name: Validate embedded management UI JavaScript
+        run: |
+          python3 - <<\x27PY\x27
+          from pathlib import Path
+          html = Path("web/index.html").read_text(encoding="utf-8")
+          assert "<script>" in html and "</script>" in html
+          script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+          Path("/tmp/xboard-adapter-ui.js").write_text(script, encoding="utf-8")
+          PY
+          node --check /tmp/xboard-adapter-ui.js
+
       - name: Verify Docker Compose configuration and Core pin
         run: |
           set -euo pipefail
