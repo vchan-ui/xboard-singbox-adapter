@@ -323,3 +323,48 @@ func TestStandaloneConfigPreviewAPIIsRedactedAndDoesNotApply(t *testing.T) {
 	}
 	if a.isSingBoxRunning() { t.Fatal("preview unexpectedly started Core") }
 }
+
+
+func TestLocalUserCredentialLifecycleIsWriteOnlyAndSchedulesApply(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "credential-lifecycle.json"))
+	if err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled:false}, localStore:store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" { req.Header.Set("Content-Type", "application/json") }
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	created := call(http.MethodPost, "/api/local/users", `{"name":"credential-user"}`)
+	if created.Code != http.StatusCreated { t.Fatalf("create status=%d body=%s", created.Code, created.Body.String()) }
+	var createResult struct { Credential string `json:"credential"`; User LocalUser `json:"user"` }
+	if err := json.Unmarshal(created.Body.Bytes(), &createResult); err != nil { t.Fatal(err) }
+	if createResult.Credential == "" || createResult.User.UUID != "" { t.Fatalf("create response must return credential once and mask user: %+v", createResult) }
+	firstCredential := createResult.Credential
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("creating a user did not schedule config apply") }
+
+	listed := call(http.MethodGet, "/api/local/users", "")
+	if listed.Code != http.StatusOK { t.Fatalf("list status=%d body=%s", listed.Code, listed.Body.String()) }
+	if strings.Contains(listed.Body.String(), firstCredential) || strings.Contains(listed.Body.String(), "`uuid`") {
+		t.Fatalf("list response leaked credential material: %s", listed.Body.String())
+	}
+
+	if err := store.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { t.Fatal(err) }
+	rotated := call(http.MethodPost, "/api/local/users/1/rotate-credential", "")
+	if rotated.Code != http.StatusOK { t.Fatalf("rotate status=%d body=%s", rotated.Code, rotated.Body.String()) }
+	var rotateResult struct { Credential string `json:"credential"` }
+	if err := json.Unmarshal(rotated.Body.Bytes(), &rotateResult); err != nil { t.Fatal(err) }
+	if rotateResult.Credential == "" || rotateResult.Credential == firstCredential { t.Fatal("rotation did not issue a new credential") }
+	if got := store.Snapshot().Users[0].UUID; got != rotateResult.Credential { t.Fatal("rotated credential was not persisted") }
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("credential rotation did not schedule Core config apply") }
+
+	listedAfterRotation := call(http.MethodGet, "/api/local/users", "")
+	if strings.Contains(listedAfterRotation.Body.String(), rotateResult.Credential) { t.Fatal("list endpoint exposed rotated credential") }
+	missing := call(http.MethodPost, "/api/local/users/999/rotate-credential", "")
+	if missing.Code != http.StatusNotFound { t.Fatalf("missing-user rotation status=%d, want 404", missing.Code) }
+}
