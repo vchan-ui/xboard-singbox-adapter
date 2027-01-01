@@ -305,7 +305,7 @@ func TestStandaloneConfigPreviewAPIIsRedactedAndDoesNotApply(t *testing.T) {
 		mux.ServeHTTP(rec,req)
 		return rec
 	}
-	saved:=call(http.MethodPut,"/api/local/config",`{"name":"preview-node","enabled":true,"protocol":"vless","listen":"127.0.0.1","listen_port":443,"transport":"tcp","tls_mode":"reality","tls_settings":{"private_key":"preview-secret","server_name":"edge.example.com","short_id":"aabbccdd"}}`)
+	saved:=call(http.MethodPut,"/api/local/config",`{"name":"preview-node","enabled":true,"protocol":"vless","listen":"127.0.0.1","listen_port":443,"transport":"tcp","tls_mode":"reality","tls_settings":{"private_key":"preview-secret","server_name":"edge.example.com","handshake_server":"edge.example.com","handshake_port":443,"short_id":"aabbccdd"}}`)
 	if saved.Code!=http.StatusOK { t.Fatalf("save config status=%d body=%s",saved.Code,saved.Body.String()) }
 	created:=call(http.MethodPost,"/api/local/users",`{"name":"preview-user"}`)
 	if created.Code!=http.StatusCreated { t.Fatalf("create user status=%d body=%s",created.Code,created.Body.String()) }
