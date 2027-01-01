@@ -288,3 +288,37 @@ func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
 	if deleted.Code != http.StatusOK { t.Fatalf("delete status=%d body=%s", deleted.Code, deleted.Body.String()) }
 	if !store.Snapshot().PolicyApplyPending { t.Fatal("deleting a user did not schedule active Core config apply") }
 }
+
+
+func TestStandaloneConfigPreviewAPIIsRedactedAndDoesNotApply(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "preview-store.json"))
+	if err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled:false, StatsAddr:"127.0.0.1:10085"}, localStore:store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux,a)
+	call := func(method,path,body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req:=httptest.NewRequest(method,path,strings.NewReader(body))
+		if body!="" { req.Header.Set("Content-Type","application/json") }
+		rec:=httptest.NewRecorder()
+		mux.ServeHTTP(rec,req)
+		return rec
+	}
+	saved:=call(http.MethodPut,"/api/local/config",`{"name":"preview-node","enabled":true,"protocol":"vless","listen":"127.0.0.1","listen_port":443,"transport":"tcp","tls_mode":"reality","tls_settings":{"private_key":"preview-secret","server_name":"edge.example.com","short_id":"aabbccdd"}}`)
+	if saved.Code!=http.StatusOK { t.Fatalf("save config status=%d body=%s",saved.Code,saved.Body.String()) }
+	created:=call(http.MethodPost,"/api/local/users",`{"name":"preview-user"}`)
+	if created.Code!=http.StatusCreated { t.Fatalf("create user status=%d body=%s",created.Code,created.Body.String()) }
+	preview:=call(http.MethodGet,"/api/local/config/preview","")
+	if preview.Code!=http.StatusOK { t.Fatalf("preview status=%d body=%s",preview.Code,preview.Body.String()) }
+	var response struct { Config map[string]any `json:"config"`; Applied bool `json:"applied"` }
+	if err:=json.Unmarshal(preview.Body.Bytes(),&response); err!=nil { t.Fatal(err) }
+	raw,_:=json.Marshal(response.Config)
+	if strings.Contains(string(raw),"preview-secret") || strings.Contains(string(raw),"123e4567-e89b-42d3-a456-426614174000") {
+		t.Fatalf("preview leaked a credential: %s",raw)
+	}
+	if response.Applied { t.Fatal("preview endpoint must not claim config was applied") }
+	if _,err:=os.Stat(a.cfg.ConfigPath); !os.IsNotExist(err) && a.cfg.ConfigPath!="" {
+		t.Fatalf("preview unexpectedly wrote a config file: %v",err)
+	}
+	if a.isSingBoxRunning() { t.Fatal("preview unexpectedly started Core") }
+}
