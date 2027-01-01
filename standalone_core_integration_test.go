@@ -179,7 +179,14 @@ func TestStandaloneCoreClientTrafficPolicies(t *testing.T) {
 	defer stopStandaloneTestCore(serverCmd)
 	waitStandaloneStatsService(t, statsAddr)
 
-	adapter := &Adapter{cfg: Settings{StatsAddr:statsAddr}}
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "client-policy-usage.json"))
+	if err != nil { t.Fatal(err) }
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Users = []LocalUser{{ID:1, Name:"client-policy", UUID:userUUID, Enabled:true, SpeedLimit:1, DeviceLimit:1}}
+		data.NextUserID = 2
+		return nil
+	}); err != nil { t.Fatal(err) }
+	adapter := &Adapter{cfg: Settings{XboardEnabled:false, StatsAddr:statsAddr}, localStore:store, child:serverCmd}
 	users := []User{{ID:1, UUID:userUUID, SpeedLimit:1, DeviceLimit:1}}
 	online, err := queryStandaloneOnlineIPs(context.Background(), statsAddr, users)
 	if err != nil { t.Fatalf("initial QueryOnlineIPs: %v", err) }
@@ -253,7 +260,34 @@ func TestStandaloneCoreClientTrafficPolicies(t *testing.T) {
 	if !ok || usage.Up <= 0 || usage.Down <= 0 {
 		t.Fatalf("Core user traffic counters were not populated: %#v", counters)
 	}
-	t.Logf("real client policy checks passed: upload=%s download=%s counters=%+v online_ips=%v; second unique IP rejected", uploadElapsed, downloadElapsed, usage, liveIPs["1"])
+	if _, err := adapter.accountStandaloneUsage(counters, true, time.Now().UTC()); err != nil {
+		t.Fatalf("persist real client traffic counters: %v", err)
+	}
+	usageMux := http.NewServeMux()
+	registerLocalAPI(usageMux, adapter)
+	usageRequest := httptest.NewRequest(http.MethodGet, "/api/local/usage", nil)
+	usageResponse := httptest.NewRecorder()
+	usageMux.ServeHTTP(usageResponse, usageRequest)
+	if usageResponse.Code != http.StatusOK {
+		t.Fatalf("live usage API status=%d body=%s", usageResponse.Code, usageResponse.Body.String())
+	}
+	var apiUsage struct {
+		Users []struct {
+			User LocalUser `json:"user"`
+			OnlineIPs []string `json:"online_ips"`
+		} `json:"users"`
+		CoreRunning bool `json:"core_running"`
+	}
+	if err := json.NewDecoder(usageResponse.Body).Decode(&apiUsage); err != nil { t.Fatal(err) }
+	if !apiUsage.CoreRunning || len(apiUsage.Users) != 1 { t.Fatalf("live usage API state mismatch: %#v", apiUsage) }
+	apiUser := apiUsage.Users[0].User
+	if apiUser.UUID != "" || apiUser.UploadBytes <= 0 || apiUser.DownloadBytes <= 0 {
+		t.Fatalf("live usage API did not expose safe persisted traffic totals: %#v", apiUser)
+	}
+	apiHasLiveIP := false
+	for _, ip := range apiUsage.Users[0].OnlineIPs { if ip == "127.0.0.2" { apiHasLiveIP = true } }
+	if !apiHasLiveIP { t.Fatalf("live usage API did not expose Core online IP snapshot: %#v", apiUsage.Users[0].OnlineIPs) }
+	t.Logf("real client policy checks passed: upload=%s download=%s counters=%+v online_ips=%v; API totals=%d/%d; second unique IP rejected", uploadElapsed, downloadElapsed, usage, apiUsage.Users[0].OnlineIPs, apiUser.UploadBytes, apiUser.DownloadBytes)
 }
 
 func startStandaloneTestCore(t *testing.T, binary, configPath string) *exec.Cmd {
