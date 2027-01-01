@@ -222,3 +222,46 @@ func TestLocalCapabilitiesDescribeImplementedStandaloneOptions(t *testing.T) {
 		t.Fatalf("VLESS transports = %v, want four implemented transports", got.ImplementedCombinations["vless"])
 	}
 }
+
+func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "local.json"))
+	if err != nil { t.Fatal(err) }
+	a := &Adapter{cfg: Settings{XboardEnabled:false}, localStore:store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" { req.Header.Set("Content-Type", "application/json") }
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	resetPending := func() {
+		t.Helper()
+		if err := store.Update(func(data *LocalStoreData) error { data.PolicyApplyPending = false; return nil }); err != nil { t.Fatal(err) }
+	}
+	created := call(http.MethodPost, "/api/local/users", `{"name":"alice"}`)
+	if created.Code != http.StatusCreated { t.Fatalf("create status=%d body=%s", created.Code, created.Body.String()) }
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("creating a user did not schedule active Core config apply") }
+
+	resetPending()
+	updated := call(http.MethodPut, "/api/local/users/1", `{"enabled":false}`)
+	if updated.Code != http.StatusOK { t.Fatalf("update status=%d body=%s", updated.Code, updated.Body.String()) }
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("changing user enabled state did not schedule active Core config apply") }
+
+	resetPending()
+	invalid := call(http.MethodPut, "/api/local/users/1", `{"quota_bytes":-1}`)
+	if invalid.Code != http.StatusUnprocessableEntity { t.Fatalf("negative limit update status=%d, want 422", invalid.Code) }
+	if store.Snapshot().PolicyApplyPending { t.Fatal("rejected user update changed pending state") }
+
+	resetPending()
+	rotated := call(http.MethodPost, "/api/local/users/1/rotate-credential", "")
+	if rotated.Code != http.StatusOK { t.Fatalf("rotate status=%d body=%s", rotated.Code, rotated.Body.String()) }
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("credential rotation did not schedule active Core config apply") }
+
+	resetPending()
+	deleted := call(http.MethodDelete, "/api/local/users/1", "")
+	if deleted.Code != http.StatusOK { t.Fatalf("delete status=%d body=%s", deleted.Code, deleted.Body.String()) }
+	if !store.Snapshot().PolicyApplyPending { t.Fatal("deleting a user did not schedule active Core config apply") }
+}
