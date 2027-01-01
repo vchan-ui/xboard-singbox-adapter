@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func newLocalAPITestServer(t *testing.T, xboard bool) *httptest.Server {
@@ -367,4 +368,50 @@ func TestLocalUserCredentialLifecycleIsWriteOnlyAndSchedulesApply(t *testing.T) 
 	if strings.Contains(listedAfterRotation.Body.String(), rotateResult.Credential) { t.Fatal("list endpoint exposed rotated credential") }
 	missing := call(http.MethodPost, "/api/local/users/999/rotate-credential", "")
 	if missing.Code != http.StatusNotFound { t.Fatalf("missing-user rotation status=%d, want 404", missing.Code) }
+}
+
+
+func TestStandaloneUsageAPIExposesPersistedTrafficAndOperationalState(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "usage-api.json"))
+	if err != nil { t.Fatal(err) }
+	user := LocalUser{ID:1, Name:"usage-visible", UUID:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", Enabled:true, QuotaBytes:1<<30, UploadBytes:12345, DownloadBytes:67890, SpeedLimit:12, DeviceLimit:2}
+	usageAt := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	syncAt := usageAt.Add(-time.Minute)
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Users = append(data.Users, user)
+		data.NextUserID = 2
+		data.UsageUpdatedAt = usageAt
+		data.PolicyApplyPending = true
+		data.PolicySyncUpdatedAt = syncAt
+		data.PolicySyncError = "test policy sync failure"
+		return nil
+	}); err != nil { t.Fatal(err) }
+
+	a := &Adapter{cfg:Settings{XboardEnabled:false}, localStore:store}
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, a)
+	req := httptest.NewRequest(http.MethodGet, "/api/local/usage", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("usage status=%d body=%s", rec.Code, rec.Body.String()) }
+	var got struct {
+		Users []struct { User LocalUser `json:"user"`; OnlineIPs []string `json:"online_ips"` } `json:"users"`
+		UpdatedAt time.Time `json:"updated_at"`
+		CoreRunning bool `json:"core_running"`
+		PolicyApplyPending bool `json:"policy_apply_pending"`
+		PolicySyncUpdatedAt time.Time `json:"policy_sync_updated_at"`
+		PolicySyncError string `json:"policy_sync_error"`
+		OnlineError string `json:"online_error"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil { t.Fatal(err) }
+	if len(got.Users)!=1 { t.Fatalf("usage returned %d users, want 1", len(got.Users)) }
+	u:=got.Users[0].User
+	if u.UUID!="" || u.UploadBytes!=12345 || u.DownloadBytes!=67890 || u.QuotaBytes!=1<<30 || u.SpeedLimit!=12 || u.DeviceLimit!=2 {
+		t.Fatalf("usage API returned incomplete or unsafe user data: %#v", u)
+	}
+	if !got.UpdatedAt.Equal(usageAt) || got.CoreRunning || !got.PolicyApplyPending || !got.PolicySyncUpdatedAt.Equal(syncAt) || got.PolicySyncError!="test policy sync failure" {
+		t.Fatalf("usage API operational state mismatch: %#v", got)
+	}
+	if got.OnlineError!="" { t.Fatalf("stopped Core should not report a live query error: %q", got.OnlineError) }
+	if len(got.Users[0].OnlineIPs)!=0 { t.Fatalf("stopped Core unexpectedly returned online IPs: %#v", got.Users[0].OnlineIPs) }
 }
