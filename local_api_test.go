@@ -250,6 +250,17 @@ func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
 	if updated.Code != http.StatusOK { t.Fatalf("update status=%d body=%s", updated.Code, updated.Body.String()) }
 	if !store.Snapshot().PolicyApplyPending { t.Fatal("changing user enabled state did not schedule active Core config apply") }
 
+	for _, tc := range []struct{name, body string}{
+		{"expiry", `{"expires_at":"2027-02-01T00:00:00Z"}`},
+		{"quota", `{"quota_bytes":2048}`},
+		{"speed", `{"speed_limit_mbps":25}`},
+		{"device limit", `{"device_limit":2}`},
+	} {
+		resetPending()
+		updated := call(http.MethodPut, "/api/local/users/1", tc.body)
+		if updated.Code != http.StatusOK { t.Fatalf("%s update status=%d body=%s", tc.name, updated.Code, updated.Body.String()) }
+		if !store.Snapshot().PolicyApplyPending { t.Errorf("%s update did not schedule active Core policy/config refresh", tc.name) }
+	}
 	resetPending()
 	invalid := call(http.MethodPut, "/api/local/users/1", `{"quota_bytes":-1}`)
 	if invalid.Code != http.StatusUnprocessableEntity { t.Fatalf("negative limit update status=%d, want 422", invalid.Code) }
