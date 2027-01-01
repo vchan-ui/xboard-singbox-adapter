@@ -415,3 +415,30 @@ func TestStandaloneUsageAPIExposesPersistedTrafficAndOperationalState(t *testing
 	if got.OnlineError!="" { t.Fatalf("stopped Core should not report a live query error: %q", got.OnlineError) }
 	if len(got.Users[0].OnlineIPs)!=0 { t.Fatalf("stopped Core unexpectedly returned online IPs: %#v", got.Users[0].OnlineIPs) }
 }
+
+
+func TestStandaloneUsageUIConsumesTrafficOnlineAndPolicyStatusContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("web", "index.html"))
+	if err != nil { t.Fatal(err) }
+	html := string(raw)
+	required := []string{
+		"d.core_running",
+		"x.online_ips",
+		"d.online_error",
+		"u.upload_bytes",
+		"u.download_bytes",
+		"d.policy_apply_pending",
+		"d.policy_sync_updated_at",
+		"d.policy_sync_error",
+		"Core 已停止",
+		"读取失败",
+		"策略同步失败",
+		"等待应用",
+		"流量统计更新于",
+	}
+	for _, marker := range required {
+		if !strings.Contains(html, marker) {
+			t.Errorf("standalone usage UI is missing API/status contract marker %q", marker)
+		}
+	}
+}
