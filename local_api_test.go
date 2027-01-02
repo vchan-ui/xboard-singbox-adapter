@@ -476,19 +476,23 @@ func TestDecodeLocalJSONRejectsMalformedAmbiguousAndOversizedBodies(t *testing.T
 func TestLocalUserInvalidExpiryUpdateDoesNotPartiallyMutateStore(t *testing.T) {
 	store, err := openLocalStore(filepath.Join(t.TempDir(), "invalid-expiry-store.json"))
 	if err != nil { t.Fatal(err) }
-	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	user := LocalUser{ID: 1, Name: "before", UUID: "123e4567-e89b-42d3-a456-426614174000", Enabled: true, QuotaBytes: 4096, SpeedLimit: 12, DeviceLimit: 2, CreatedAt: now, UpdatedAt: now}
-	if err := store.Update(func(data *LocalStoreData) error {
-		data.NextUserID = 2
-		data.Users = append(data.Users, user)
-		data.PolicyApplyPending = false
-		return nil
-	}); err != nil { t.Fatal(err) }
-
 	mux := http.NewServeMux()
 	registerLocalAPI(mux, &Adapter{cfg: Settings{XboardEnabled: false}, localStore: store})
 	server := httptest.NewServer(mux)
 	defer server.Close()
+
+	create, err := http.Post(server.URL+"/api/local/users", "application/json", strings.NewReader(`{"name":"before","quota_bytes":4096,"speed_limit_mbps":12,"device_limit":2}`))
+	if err != nil { t.Fatal(err) }
+	create.Body.Close()
+	if create.StatusCode != http.StatusCreated { t.Fatalf("create user status=%d", create.StatusCode) }
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := store.Update(func(data *LocalStoreData) error {
+		data.Users[0].CreatedAt = now
+		data.Users[0].UpdatedAt = now
+		data.PolicyApplyPending = false
+		return nil
+	}); err != nil { t.Fatal(err) }
+
 	req, err := http.NewRequest(http.MethodPut, server.URL+"/api/local/users/1", strings.NewReader(`{"name":"after","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`))
 	if err != nil { t.Fatal(err) }
 	req.Header.Set("Content-Type", "application/json")
