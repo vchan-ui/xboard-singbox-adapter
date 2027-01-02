@@ -25,7 +25,7 @@ test("user management actions call the matching CRUD and credential endpoints", 
     assert.match(html, new RegExp('id="' + id + '"'), "missing user workflow control: " + id);
   }
   assert.match(js, /api\("\/api\/local\/users","POST",\{name,enabled:true\}\)/);
-  assert.match(js, /api\("\/api\/local\/users\/"+id,"PUT",changes\)/);
+  assert.ok(js.includes('api("/api/local/users/"+id,"PUT",changes)'));
   assert.match(js, /api\("\/api\/local\/users\/"+id,"DELETE"\)/);
   assert.match(js, /api\("\/api\/local\/users\/"+id\+"\/rotate-credential","POST",\{\}\)/);
   assert.match(js, /凭据不会在列表中显示/);
