@@ -485,3 +485,39 @@ func TestDecodeLocalJSONRejectsMalformedAmbiguousAndOversizedBodies(t *testing.T
 		})
 	}
 }
+
+
+func TestLocalAPIRejectsInvalidCreateExpiryAndUnknownFieldsWithoutMutation(t *testing.T) {
+	store, err := openLocalStore(filepath.Join(t.TempDir(), "invalid-input-store.json"))
+	if err != nil { t.Fatal(err) }
+	mux := http.NewServeMux()
+	registerLocalAPI(mux, &Adapter{cfg: Settings{XboardEnabled: false}, localStore: store})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	request := func(method, path, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+		if err != nil { t.Fatal(err) }
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil { t.Fatal(err) }
+		return resp
+	}
+	for _, tc := range []struct{name, body string}{
+		{"invalid expiry", `{"name":"bad-expiry","expires_at":"tomorrow"}`},
+		{"unknown user field", `{"name":"unknown-field","is_admin":true}`},
+	} {
+		resp := request(http.MethodPost, "/api/local/users", tc.body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest { t.Errorf("%s status=%d, want 400", tc.name, resp.StatusCode) }
+		if snapshot := store.Snapshot(); len(snapshot.Users) != 0 || snapshot.NextUserID != 1 || snapshot.PolicyApplyPending {
+			t.Errorf("%s mutated local store: %#v", tc.name, snapshot)
+		}
+	}
+
+	config := request(http.MethodPut, "/api/local/config", `{"name":"edge","protocol":"vless","listen":"::","listen_port":443,"transport":"tcp","tls_mode":"none","unexpected":true}`)
+	config.Body.Close()
+	if config.StatusCode != http.StatusBadRequest { t.Fatalf("unknown node field status=%d, want 400", config.StatusCode) }
+	if store.Snapshot().Node != nil { t.Fatal("rejected node config request mutated local store") }
+}
