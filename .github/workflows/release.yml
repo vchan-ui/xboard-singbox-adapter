@@ -150,6 +150,7 @@ jobs:
         run: |
           python3 -c 'from pathlib import Path; h=Path("web/index.html").read_text(encoding="utf-8"); assert "<script>" in h and "</script>" in h; Path("/tmp/xboard-adapter-ui.js").write_text(h.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")'
           node --check /tmp/xboard-adapter-ui.js
+          node --test web/ui.test.mjs
 
       - name: Verify Docker Compose configuration and Core pin
         run: |
