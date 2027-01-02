@@ -487,11 +487,15 @@ func TestLocalUserInvalidExpiryUpdateDoesNotPartiallyMutateStore(t *testing.T) {
 
 	mux := http.NewServeMux()
 	registerLocalAPI(mux, &Adapter{cfg: Settings{XboardEnabled: false}, localStore: store})
-	req := httptest.NewRequest(http.MethodPut, "/api/local/users/1", strings.NewReader(`{"name":"after","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	req, err := http.NewRequest(http.MethodPut, server.URL+"/api/local/users/1", strings.NewReader(`{"name":"after","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`))
+	if err != nil { t.Fatal(err) }
 	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnprocessableEntity { t.Fatalf("invalid expiry status=%d body=%s", rec.Code, rec.Body.String()) }
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil { t.Fatal(err) }
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity { t.Fatalf("invalid expiry status=%d", resp.StatusCode) }
 
 	got := store.Snapshot()
 	if len(got.Users) != 1 { t.Fatalf("users count=%d, want 1", len(got.Users)) }
