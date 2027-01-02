@@ -2,6 +2,8 @@ package main
 
 import (
 	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -71,5 +73,58 @@ func TestStandaloneModeBlocksPanelAndCoreControls(t *testing.T) {
 	a.cfg.XboardEnabled = true
 	if err := requireXboardMode(a); err != nil {
 		t.Fatalf("Xboard mode should allow panel actions: %v", err)
+	}
+}
+
+func TestProtectedWebHandlerEnforcesAuthOriginAndSecurityHeaders(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/local/users", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := protectWebHandler(mux, "admin", "correct-horse-battery")
+
+	unauthenticated := httptest.NewRecorder()
+	handler.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, "/api/local/users", nil))
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", unauthenticated.Code)
+	}
+	if unauthenticated.Header().Get("WWW-Authenticate") == "" {
+		t.Fatal("401 response is missing Basic Auth challenge")
+	}
+
+	wrongCredentials := httptest.NewRecorder()
+	wrongRequest := httptest.NewRequest(http.MethodGet, "/api/local/users", nil)
+	wrongRequest.SetBasicAuth("admin", "wrong-password")
+	handler.ServeHTTP(wrongCredentials, wrongRequest)
+	if wrongCredentials.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong credentials status = %d, want 401", wrongCredentials.Code)
+	}
+
+	crossOrigin := httptest.NewRecorder()
+	crossRequest := httptest.NewRequest(http.MethodPost, "http://panel.example/api/local/users", nil)
+	crossRequest.Host = "panel.example"
+	crossRequest.Header.Set("Origin", "https://attacker.example")
+	crossRequest.SetBasicAuth("admin", "correct-horse-battery")
+	handler.ServeHTTP(crossOrigin, crossRequest)
+	if crossOrigin.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin status = %d, want 403", crossOrigin.Code)
+	}
+
+	allowed := httptest.NewRecorder()
+	allowedRequest := httptest.NewRequest(http.MethodGet, "/api/local/users", nil)
+	allowedRequest.SetBasicAuth("admin", "correct-horse-battery")
+	handler.ServeHTTP(allowed, allowedRequest)
+	if allowed.Code != http.StatusNoContent {
+		t.Fatalf("authenticated status = %d, want 204", allowed.Code)
+	}
+	for header, want := range map[string]string{
+		"X-Content-Type-Options": "nosniff",
+		"X-Frame-Options": "DENY",
+		"Referrer-Policy": "no-referrer",
+		"Cache-Control": "no-store",
+	} {
+		if got := allowed.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
 	}
 }
