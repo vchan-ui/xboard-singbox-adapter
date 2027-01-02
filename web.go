@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"crypto/subtle"
 	"io/fs"
 	"encoding/json"
 	"errors"
@@ -161,28 +162,7 @@ func startWeb(a *Adapter) error {
 		writeJSON(w, map[string]any{"ok": true, "message": "sing-box 已重启"})
 	})
 
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Cache-Control", "no-store")
-		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete || r.Method == http.MethodPatch) && r.Header.Get("Origin") != "" {
-			origin, err := url.Parse(r.Header.Get("Origin"))
-			if err != nil || origin.Host != r.Host {
-				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
-				return
-			}
-		}
-		if user != "" || pass != "" {
-			u, p, ok := r.BasicAuth()
-			if !ok || u != user || p != pass {
-				w.Header().Set("WWW-Authenticate", `Basic realm="Xboard Adapter"`)
-				http.Error(w, "authentication required", http.StatusUnauthorized)
-				return
-			}
-		}
-		mux.ServeHTTP(w, r)
-	})
+	handler := protectWebHandler(mux, user, pass)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil { return errors.New("failed to bind Web UI listener; verify WEB_ADDR and port availability") }
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5*time.Second}
@@ -194,6 +174,32 @@ func startWeb(a *Adapter) error {
 	}()
 	return nil
 }
+
+func protectWebHandler(next http.Handler, user, pass string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete || r.Method == http.MethodPatch) && r.Header.Get("Origin") != "" {
+			origin, err := url.Parse(r.Header.Get("Origin"))
+			if err != nil || origin.Host != r.Host || (origin.Scheme != "http" && origin.Scheme != "https") {
+				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+				return
+			}
+		}
+		if user != "" || pass != "" {
+			u, p, ok := r.BasicAuth()
+			if !ok || subtle.ConstantTimeCompare([]byte(u), []byte(user)) != 1 || subtle.ConstantTimeCompare([]byte(p), []byte(pass)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Xboard Adapter"`)
+				http.Error(w, "authentication required", http.StatusUnauthorized)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func validateWebConfig(addr, user, pass string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil { return fmt.Errorf("WEB_ADDR must be host:port: %w", err) }
