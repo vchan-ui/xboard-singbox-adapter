@@ -242,6 +242,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 			found := false
 			err := a.localStore.Update(func(data *LocalStoreData) error {
 				for i:=range data.Users { if data.Users[i].ID==id {
+					found = true
 					u:=&data.Users[i]
 					if input.Name!=nil { u.Name=strings.TrimSpace(*input.Name); data.PolicyApplyPending=true }
 					if input.Enabled!=nil { u.Enabled=*input.Enabled; data.PolicyApplyPending=true }
@@ -257,7 +258,7 @@ func registerLocalAPI(mux *http.ServeMux, a *Adapter) {
 					if input.SpeedLimit!=nil { u.SpeedLimit=*input.SpeedLimit; data.PolicyApplyPending=true }
 					if input.DeviceLimit!=nil { u.DeviceLimit=*input.DeviceLimit; data.PolicyApplyPending=true }
 					u.UpdatedAt=time.Now().UTC()
-					updated=*u; found=true; return nil
+					updated=*u; return nil
 				} }
 				return errors.New("local user not found")
 			})
