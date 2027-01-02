@@ -493,7 +493,8 @@ func TestLocalUserInvalidExpiryUpdateDoesNotPartiallyMutateStore(t *testing.T) {
 		return nil
 	}); err != nil { t.Fatal(err) }
 
-	req, err := http.NewRequest(http.MethodPut, server.URL+"/api/local/users/1", strings.NewReader(`{"name":"after","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`))
+	userID := store.Snapshot().Users[0].ID
+	req, err := http.NewRequest(http.MethodPut, server.URL+"/api/local/users/"+fmt.Sprint(userID), strings.NewReader(`{"name":"after","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`))
 	if err != nil { t.Fatal(err) }
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
