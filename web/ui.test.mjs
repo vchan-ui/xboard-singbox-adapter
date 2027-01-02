@@ -26,8 +26,8 @@ test("user management actions call the matching CRUD and credential endpoints", 
   }
   assert.match(js, /api\("\/api\/local\/users","POST",\{name,enabled:true\}\)/);
   assert.ok(js.includes('api("/api/local/users/"+id,"PUT",changes)'));
-  assert.match(js, /api\("\/api\/local\/users\/"+id,"DELETE"\)/);
-  assert.match(js, /api\("\/api\/local\/users\/"+id\+"\/rotate-credential","POST",\{\}\)/);
+  assert.ok(js.includes('api("/api/local/users/"+id,"DELETE")'));
+  assert.ok(js.includes('api("/api/local/users/"+id+"/rotate-credential","POST",{})'));
   assert.match(js, /凭据不会在列表中显示/);
   assert.match(js, /showCredential\("新用户凭据",d\.credential\)/);
   assert.match(js, /showCredential\("轮换后的新凭据",d\.credential\)/);
