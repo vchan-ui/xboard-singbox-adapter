@@ -286,6 +286,8 @@ func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
 		t.Fatalf("rejected expiry update partially mutated user: before=%#v after=%#v", beforeInvalidExpiry, gotAfterInvalidExpiry)
 	}
 	if afterInvalidExpiry.PolicyApplyPending { t.Fatal("rejected expiry update changed policy pending state") }
+	missingUpdate := call(http.MethodPut, "/api/local/users/999", `{"name":"missing"}`)
+	if missingUpdate.Code != http.StatusNotFound { t.Fatalf("missing user update status=%d, want 404", missingUpdate.Code) }
 
 	resetPending()
 	invalid := call(http.MethodPut, "/api/local/users/1", `{"quota_bytes":-1}`)
