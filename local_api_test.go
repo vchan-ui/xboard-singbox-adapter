@@ -276,6 +276,16 @@ func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
 	}
 
 	resetPending()
+	beforeInvalidExpiry := store.Snapshot().Users[0]
+	invalidExpiry := call(http.MethodPut, "/api/local/users/1", `{"name":"partial-change","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`)
+	if invalidExpiry.Code != http.StatusUnprocessableEntity { t.Fatalf("invalid expiry update status=%d body=%s", invalidExpiry.Code, invalidExpiry.Body.String()) }
+	afterInvalidExpiry := store.Snapshot()
+	if got := afterInvalidExpiry.Users[0]; got.Name != beforeInvalidExpiry.Name || got.Enabled != beforeInvalidExpiry.Enabled || got.ExpiresAt != nil || got.QuotaBytes != beforeInvalidExpiry.QuotaBytes || got.SpeedLimit != beforeInvalidExpiry.SpeedLimit || got.DeviceLimit != beforeInvalidExpiry.DeviceLimit || !got.UpdatedAt.Equal(beforeInvalidExpiry.UpdatedAt) {
+		t.Fatalf("rejected expiry update partially mutated user: before=%#v after=%#v", beforeInvalidExpiry, got)
+	}
+	if afterInvalidExpiry.PolicyApplyPending { t.Fatal("rejected expiry update changed policy pending state") }
+
+	resetPending()
 	invalid := call(http.MethodPut, "/api/local/users/1", `{"quota_bytes":-1}`)
 	if invalid.Code != http.StatusUnprocessableEntity { t.Fatalf("negative limit update status=%d, want 422", invalid.Code) }
 	if store.Snapshot().PolicyApplyPending { t.Fatal("rejected user update changed pending state") }
@@ -470,43 +480,4 @@ func TestDecodeLocalJSONRejectsMalformedAmbiguousAndOversizedBodies(t *testing.T
 			}
 		})
 	}
-}
-
-
-func TestLocalUserInvalidExpiryUpdateDoesNotPartiallyMutateStore(t *testing.T) {
-	store, err := openLocalStore(filepath.Join(t.TempDir(), "invalid-expiry-store.json"))
-	if err != nil { t.Fatal(err) }
-	mux := http.NewServeMux()
-	registerLocalAPI(mux, &Adapter{cfg: Settings{XboardEnabled: false}, localStore: store})
-	server := httptest.NewServer(mux)
-	defer server.Close()
-
-	create, err := http.Post(server.URL+"/api/local/users", "application/json", strings.NewReader(`{"name":"before","quota_bytes":4096,"speed_limit_mbps":12,"device_limit":2}`))
-	if err != nil { t.Fatal(err) }
-	create.Body.Close()
-	if create.StatusCode != http.StatusCreated { t.Fatalf("create user status=%d", create.StatusCode) }
-	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := store.Update(func(data *LocalStoreData) error {
-		data.Users[0].CreatedAt = now
-		data.Users[0].UpdatedAt = now
-		data.PolicyApplyPending = false
-		return nil
-	}); err != nil { t.Fatal(err) }
-
-	userID := store.Snapshot().Users[0].ID
-	req, err := http.NewRequest(http.MethodPut, server.URL+"/api/local/users/"+fmt.Sprint(userID), strings.NewReader(`{"name":"after","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`))
-	if err != nil { t.Fatal(err) }
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil { t.Fatal(err) }
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnprocessableEntity { t.Fatalf("invalid expiry status=%d", resp.StatusCode) }
-
-	got := store.Snapshot()
-	if len(got.Users) != 1 { t.Fatalf("users count=%d, want 1", len(got.Users)) }
-	stored := got.Users[0]
-	if stored.Name != "before" || !stored.Enabled || stored.ExpiresAt != nil || stored.QuotaBytes != 4096 || stored.SpeedLimit != 12 || stored.DeviceLimit != 2 || !stored.UpdatedAt.Equal(now) {
-		t.Fatalf("rejected update partially mutated user: %#v", stored)
-	}
-	if got.PolicyApplyPending { t.Fatal("rejected update changed policy pending state") }
 }
