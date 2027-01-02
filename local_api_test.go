@@ -280,8 +280,10 @@ func TestLocalUserIdentityChangesScheduleCoreConfigApply(t *testing.T) {
 	invalidExpiry := call(http.MethodPut, "/api/local/users/1", `{"name":"partial-change","enabled":false,"expires_at":"not-a-timestamp","quota_bytes":8192,"speed_limit_mbps":24,"device_limit":4}`)
 	if invalidExpiry.Code != http.StatusUnprocessableEntity { t.Fatalf("invalid expiry update status=%d body=%s", invalidExpiry.Code, invalidExpiry.Body.String()) }
 	afterInvalidExpiry := store.Snapshot()
-	if got := afterInvalidExpiry.Users[0]; got.Name != beforeInvalidExpiry.Name || got.Enabled != beforeInvalidExpiry.Enabled || got.ExpiresAt != nil || got.QuotaBytes != beforeInvalidExpiry.QuotaBytes || got.SpeedLimit != beforeInvalidExpiry.SpeedLimit || got.DeviceLimit != beforeInvalidExpiry.DeviceLimit || !got.UpdatedAt.Equal(beforeInvalidExpiry.UpdatedAt) {
-		t.Fatalf("rejected expiry update partially mutated user: before=%#v after=%#v", beforeInvalidExpiry, got)
+	gotAfterInvalidExpiry := afterInvalidExpiry.Users[0]
+	expiryUnchanged := (beforeInvalidExpiry.ExpiresAt == nil && gotAfterInvalidExpiry.ExpiresAt == nil) || (beforeInvalidExpiry.ExpiresAt != nil && gotAfterInvalidExpiry.ExpiresAt != nil && gotAfterInvalidExpiry.ExpiresAt.Equal(*beforeInvalidExpiry.ExpiresAt))
+	if gotAfterInvalidExpiry.Name != beforeInvalidExpiry.Name || gotAfterInvalidExpiry.Enabled != beforeInvalidExpiry.Enabled || !expiryUnchanged || gotAfterInvalidExpiry.QuotaBytes != beforeInvalidExpiry.QuotaBytes || gotAfterInvalidExpiry.SpeedLimit != beforeInvalidExpiry.SpeedLimit || gotAfterInvalidExpiry.DeviceLimit != beforeInvalidExpiry.DeviceLimit || !gotAfterInvalidExpiry.UpdatedAt.Equal(beforeInvalidExpiry.UpdatedAt) {
+		t.Fatalf("rejected expiry update partially mutated user: before=%#v after=%#v", beforeInvalidExpiry, gotAfterInvalidExpiry)
 	}
 	if afterInvalidExpiry.PolicyApplyPending { t.Fatal("rejected expiry update changed policy pending state") }
 
