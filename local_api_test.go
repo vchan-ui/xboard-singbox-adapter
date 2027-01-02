@@ -442,3 +442,32 @@ func TestStandaloneUsageUIConsumesTrafficOnlineAndPolicyStatusContract(t *testin
 		}
 	}
 }
+
+func TestDecodeLocalJSONRejectsMalformedAmbiguousAndOversizedBodies(t *testing.T) {
+	tests := []struct {
+		name string
+		body []byte
+		wantError bool
+	}{
+		{name: "valid object", body: []byte(`{"name":"alice"}`)},
+		{name: "malformed JSON", body: []byte(`{"name":`) , wantError: true},
+		{name: "unknown field", body: []byte(`{"name":"alice","admin":true}`), wantError: true},
+		{name: "trailing JSON value", body: []byte(`{"name":"alice"} {"name":"bob"}`), wantError: true},
+		{name: "array instead of object", body: []byte(`[{"name":"alice"}]`), wantError: true},
+		{name: "oversized body", body: bytes.Repeat([]byte(" "), maxLocalAPIRequest+1), wantError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/local/users", bytes.NewReader(tt.body))
+			rec := httptest.NewRecorder()
+			var input struct { Name string `json:"name"` }
+			err := decodeLocalJSON(rec, req, &input)
+			if (err != nil) != tt.wantError {
+				t.Fatalf("decode error = %v, wantError=%v", err, tt.wantError)
+			}
+			if !tt.wantError && input.Name != "alice" {
+				t.Fatalf("decoded name = %q, want alice", input.Name)
+			}
+		})
+	}
+}
