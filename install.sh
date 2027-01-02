@@ -62,7 +62,10 @@ done
 rm -rf "$INSTALL_DIR/web"
 cp -a "$SOURCE_DIR/web" "$INSTALL_DIR/web"
 mkdir -p "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
-chmod 700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs"
+# The runtime image runs as the unprivileged adapter user (UID/GID 10001).
+# Bind-mounted host directories must be writable/readable by that identity.
+chown -R 10001:10001 "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
+chmod 700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/sing-box"
 
 if [[ ! -f "$INSTALL_DIR/.env" ]]; then
   cat > "$INSTALL_DIR/.env" <<ENV
@@ -76,6 +79,8 @@ SINGBOX_STATS_ADDR=127.0.0.1:10085
 STATE_PATH=/var/lib/xboard-adapter/state.json
 POLL_SECONDS=60
 WEB_ADDR=127.0.0.1:9090
+WEB_TLS_CERT_FILE=
+WEB_TLS_KEY_FILE=
 TLS_CERT_FILE=/etc/xboard/certs/fullchain.pem
 TLS_KEY_FILE=/etc/xboard/certs/privkey.pem
 ENV
@@ -100,5 +105,5 @@ printf '\n下一步：\n'
 printf '  查看日志：cd %q && docker compose logs -f --tail=200\n' "$INSTALL_DIR"
 printf '  重启服务：cd %q && docker compose restart\n' "$INSTALL_DIR"
 printf '  停止服务：cd %q && docker compose down\n' "$INSTALL_DIR"
-printf '  Web 管理台：http://127.0.0.1:9090（远程请使用 SSH 隧道）\n'
+printf '  Web 管理台：默认仅本机访问；远程请配置 HTTPS 与认证（详见 README）\n'
 printf '\n重要：当前版本是初始集成实现。先用测试节点验证配置生成、节点连通性和流量入账，不要直接承载正式付费用户。\n'

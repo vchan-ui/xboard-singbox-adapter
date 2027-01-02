@@ -24,41 +24,41 @@ if [[ "$VERSION" == "latest" ]]; then URL="https://github.com/${REPO}/releases/l
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-log "下载 ${VERSION} / ${TARGET}"
-curl -fL --retry 3 --connect-timeout 15 "$URL" -o "$TMP/package.tar.gz"
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$INSTALL_DIR"
-tar -xzf "$TMP/package.tar.gz" -C "$INSTALL_DIR"
+if [[ -x "$SOURCE_DIR/xboard-adapter" && -x "$SOURCE_DIR/sing-box" ]]; then
+  log "检测到本地构建包，使用当前目录中的二进制文件"
+  install -m 0755 "$SOURCE_DIR/xboard-adapter" "$INSTALL_DIR/xboard-adapter"
+  install -m 0755 "$SOURCE_DIR/sing-box" "$INSTALL_DIR/sing-box"
+else
+  log "下载 ${VERSION} / ${TARGET}"
+  curl -fL --retry 3 --connect-timeout 15 "$URL" -o "$TMP/package.tar.gz"
+  tar -xzf "$TMP/package.tar.gz" -C "$INSTALL_DIR"
+fi
 chmod 0755 "$INSTALL_DIR/xboard-adapter" "$INSTALL_DIR/sing-box"
 mkdir -p "$INSTALL_DIR/state" "$INSTALL_DIR/certs" "$INSTALL_DIR/config"
 chmod 0700 "$INSTALL_DIR/state" "$INSTALL_DIR/certs"
 id adapter >/dev/null 2>&1 || useradd --system --home-dir "$INSTALL_DIR" --shell /usr/sbin/nologin adapter
 
 if [[ ! -f "$INSTALL_DIR/.env" ]]; then
-  read -r -p "Xboard 面板基础地址（例如 https://panel.example.com）: " PANEL_URL
-  [[ "$PANEL_URL" =~ ^https?://[^[:space:]]+$ ]] || fail "面板地址格式不正确"
-  read -r -s -p "Xboard server_token（不回显）: " TOKEN; printf '\n'
-  [[ -n "$TOKEN" ]] || fail "Token 不能为空"
-  read -r -p "Node ID: " NODE_ID
-  [[ -n "$NODE_ID" ]] || fail "Node ID 不能为空"
-  read -r -p "节点类型 [vless/trojan/hysteria/socks/shadowsocks/vmess/tuic/anytls]: " NODE_TYPE
-  NODE_TYPE="${NODE_TYPE,,}"
-  case "$NODE_TYPE" in vless|trojan|hysteria|socks|shadowsocks|vmess|tuic|anytls) ;; *) fail "不支持的节点类型" ;; esac
   cat > "$INSTALL_DIR/.env" <<ENV
-XBOARD_BASE_URL=$PANEL_URL
-XBOARD_SERVER_TOKEN=$TOKEN
-XBOARD_NODE_ID=$NODE_ID
-XBOARD_NODE_TYPE=$NODE_TYPE
+XBOARD_ENABLED=false
+XBOARD_BASE_URL=
+XBOARD_SERVER_TOKEN=
+XBOARD_NODE_ID=
+XBOARD_NODE_TYPE=
 SINGBOX_BIN=$INSTALL_DIR/sing-box
 SINGBOX_CONFIG_PATH=$INSTALL_DIR/config/config.json
 SINGBOX_STATS_ADDR=127.0.0.1:10085
 STATE_PATH=$INSTALL_DIR/state/state.json
 POLL_SECONDS=60
 WEB_ADDR=127.0.0.1:9090
+WEB_USERNAME=
+WEB_PASSWORD=
 TLS_CERT_FILE=$INSTALL_DIR/certs/fullchain.pem
 TLS_KEY_FILE=$INSTALL_DIR/certs/privkey.pem
 ENV
   chmod 0600 "$INSTALL_DIR/.env"
-  unset TOKEN
 else
   log "发现现有 .env，保留原配置，不覆盖"
 fi
@@ -98,5 +98,5 @@ printf '\n管理命令：\n'
 printf '  查看日志：journalctl -u %s -f\n' "$SERVICE"
 printf '  重启服务：systemctl restart %s\n' "$SERVICE"
 printf '  停止服务：systemctl stop %s\n' "$SERVICE"
-printf '  Web UI（仅本机）：http://127.0.0.1:9090\n'
+printf '  Web UI 默认仅本机访问；远程请配置 HTTPS 与认证（详见安装指南）\n'
 printf '\nTLS 节点请将证书放入 %s/certs/。首次部署请使用独立测试节点。\n' "$INSTALL_DIR"

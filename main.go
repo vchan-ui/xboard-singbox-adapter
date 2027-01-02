@@ -11,10 +11,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +31,9 @@ type Settings struct {
 	BaseURL, Token, NodeID, NodeType  string
 	SingBoxBin, ConfigPath, StatePath string
 	StatsAddr, CertFile, KeyFile      string
+	WSURL, WSToken                    string
 	PollSeconds                       int
+	XboardEnabled                    bool
 }
 
 type XClient struct {
@@ -39,7 +43,7 @@ type XClient struct {
 type User struct {
 	ID          int64  `json:"id"`
 	UUID        string `json:"uuid"`
-	SpeedLimit  int64  `json:"speed_limit"`
+	SpeedLimit  int64  `json:"speed_limit"` // Xboard speed_limit is Mbps; zero means unlimited.
 	DeviceLimit int    `json:"device_limit"`
 }
 type UserResponse struct {
@@ -86,14 +90,21 @@ type TrafficSample struct {
 
 type Adapter struct {
 	cfg            Settings
+	localStore     *LocalStore
 	api            *XClient
 	mu             sync.Mutex
+	applyMu        sync.Mutex
 	users          []User
 	config         ConfigResponse
 	lastConfigHash string
 	lastPush       time.Time
 	state          State
 	child          *exec.Cmd
+	childStartedAt time.Time
+	childLastExit  string
+	childLastError string
+	standaloneRestartAttemptAt time.Time
+	standaloneRestartFailures int
 	syncMu         sync.Mutex
 	lastSync       time.Time
 	lastError      string
@@ -102,6 +113,10 @@ type Adapter struct {
 	lastStatus time.Time
 	systemMetrics SystemMetrics
 	statusError string
+	deviceSnapshot map[string][]string
+	deviceSnapshotAt time.Time
+	deviceSnapshotReady bool
+	websocketConnected bool
 }
 
 func env(k, def string) string {
@@ -111,18 +126,44 @@ func env(k, def string) string {
 	return def
 }
 func loadSettings() (Settings, error) {
-	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60}
+	s := Settings{BaseURL: strings.TrimRight(env("XBOARD_BASE_URL", ""), "/"), Token: env("XBOARD_SERVER_TOKEN", ""), NodeID: env("XBOARD_NODE_ID", ""), NodeType: strings.ToLower(env("XBOARD_NODE_TYPE", "")), SingBoxBin: env("SINGBOX_BIN", "sing-box"), ConfigPath: env("SINGBOX_CONFIG_PATH", "/etc/sing-box/config.json"), StatePath: env("STATE_PATH", "/var/lib/xboard-adapter/state.json"), StatsAddr: env("SINGBOX_STATS_ADDR", "127.0.0.1:10085"), CertFile: env("TLS_CERT_FILE", "/etc/xboard/certs/fullchain.pem"), KeyFile: env("TLS_KEY_FILE", "/etc/xboard/certs/privkey.pem"), PollSeconds: 60, XboardEnabled: strings.EqualFold(env("XBOARD_ENABLED", "true"), "true"), WSURL: strings.TrimSpace(os.Getenv("XBOARD_WS_URL")), WSToken: strings.TrimSpace(os.Getenv("XBOARD_WS_TOKEN"))}
 	if n, e := strconv.Atoi(env("POLL_SECONDS", "60")); e == nil && n >= 10 {
 		s.PollSeconds = n
 	}
-	if s.BaseURL == "" || s.Token == "" || s.NodeID == "" {
-		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required")
+	statsHost, _, statsErr := net.SplitHostPort(s.StatsAddr)
+	statsIP := net.ParseIP(statsHost)
+	if statsErr != nil || statsIP == nil || !statsIP.IsLoopback() {
+		return s, errors.New("SINGBOX_STATS_ADDR must bind to a loopback address; the local Stats RPC is unauthenticated")
 	}
-	if !supportedNodeType(s.NodeType) {
-		return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
+	if s.XboardEnabled && (s.BaseURL == "" || s.Token == "" || s.NodeID == "") {
+		return s, errors.New("XBOARD_BASE_URL, XBOARD_SERVER_TOKEN and XBOARD_NODE_ID are required when XBOARD_ENABLED=true")
+	}
+	if s.XboardEnabled && (s.WSURL == "") != (s.WSToken == "") {
+		return s, errors.New("XBOARD_WS_URL and XBOARD_WS_TOKEN must be configured together")
+	}
+	if s.XboardEnabled && s.WSURL != "" {
+		u, err := url.Parse(s.WSURL)
+		if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" || u.Port() == "" {
+			return s, errors.New("XBOARD_WS_URL must be a valid ws:// or wss:// URL including host and port")
+		}
+	}
+	if s.XboardEnabled {
+		nodeID, err := strconv.ParseInt(s.NodeID, 10, 64)
+		if err != nil || nodeID <= 0 {
+			return s, errors.New("XBOARD_NODE_ID must be a positive numeric node ID")
+		}
+		if !supportedNodeType(s.NodeType) {
+			return s, fmt.Errorf("unsupported XBOARD_NODE_TYPE %q; supported: vless, trojan, hysteria, socks, shadowsocks, vmess, tuic, anytls", s.NodeType)
+		}
 	}
 	return s, nil
 }
+
+func mustNodeID(raw string) int64 {
+	n, _ := strconv.ParseInt(raw, 10, 64)
+	return n
+}
+
 func supportedNodeType(t string) bool {
 	switch t {
 	case "vless", "trojan", "hysteria", "socks", "shadowsocks", "vmess", "tuic", "anytls":
@@ -175,10 +216,24 @@ func main() {
 		log.Fatal(err)
 	}
 	a := &Adapter{cfg: cfg, api: &XClient{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, state: State{Last: map[string]Counters{}}}
+	if !cfg.XboardEnabled {
+		localPath := env("LOCAL_DATA_PATH", "/var/lib/xboard-adapter/local.json")
+		store, storeErr := openLocalStore(localPath)
+		if storeErr != nil { log.Fatalf("open standalone local store: %v", storeErr) }
+		a.localStore = store
+	}
 	_ = a.loadState()
-	log.Printf("adapter started: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	if cfg.XboardEnabled {
+		log.Printf("adapter started in Xboard mode: node_type=%s node_id=%s", cfg.NodeType, cfg.NodeID)
+	} else {
+		log.Printf("adapter started in standalone WebUI mode; Xboard API and NodeWorker are disabled")
+	}
 	if err := startWeb(a); err != nil {
 		log.Fatalf("start Web UI: %v", err)
+	}
+	if !cfg.XboardEnabled {
+		go a.runStandaloneWorker(context.Background())
+		select {}
 	}
 	if err := a.loop(); err != nil {
 		log.Fatal(err)
@@ -187,6 +242,13 @@ func main() {
 func (a *Adapter) endpoint(path string) string {
 	return a.cfg.BaseURL + "/api/v1/server/UniProxy/" + path
 }
+func redactValue(value, secret string) string {
+	if secret == "" {
+		return value
+	}
+	return strings.ReplaceAll(value, secret, "[REDACTED]")
+}
+
 func (x *XClient) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
 	u, err := url.Parse(x.endpoint(path))
 	if err != nil {
@@ -204,7 +266,11 @@ func (x *XClient) request(ctx context.Context, method, path string, body io.Read
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return x.http.Do(req)
+	r, err := x.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Xboard HTTP request failed: %s", redactValue(err.Error(), x.cfg.Token))
+	}
+	return r, nil
 }
 func (x *XClient) endpoint(path string) string {
 	return strings.TrimRight(x.cfg.BaseURL, "/") + "/api/v1/server/UniProxy/" + path
@@ -219,7 +285,7 @@ func (x *XClient) get(path string, out any) error {
 	defer r.Body.Close()
 	if r.StatusCode != 200 {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
-		return fmt.Errorf("Xboard GET %s: HTTP %d: %s", path, r.StatusCode, string(b))
+		return fmt.Errorf("Xboard GET %s: HTTP %d: %s", path, r.StatusCode, redactValue(string(b), x.cfg.Token))
 	}
 	return json.NewDecoder(r.Body).Decode(out)
 }
@@ -237,7 +303,7 @@ func (x *XClient) post(path string, data any) error {
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
-		return fmt.Errorf("Xboard POST %s: HTTP %d: %s", path, r.StatusCode, string(body))
+		return fmt.Errorf("Xboard POST %s: HTTP %d: %s", path, r.StatusCode, redactValue(string(body), x.cfg.Token))
 	}
 	io.Copy(io.Discard, r.Body)
 	return nil
@@ -245,6 +311,13 @@ func (x *XClient) post(path string, data any) error {
 func (a *Adapter) loop() error {
 	if err := a.syncOnce(); err != nil {
 		log.Printf("initial sync failed (will retry): %v", err)
+	}
+	if a.cfg.WSURL != "" {
+		wsClient := &XboardWSClient{URL: a.cfg.WSURL, Token: a.cfg.WSToken, NodeID: mustNodeID(a.cfg.NodeID), Report: a.collectOnlineDevicePayload, OnDevices: a.setDeviceSnapshot, OnState: a.setWebSocketConnected}
+		go wsClient.Run(context.Background())
+		log.Printf("Xboard WebSocket device synchronization enabled")
+	} else {
+		log.Printf("Xboard WebSocket device synchronization disabled: XBOARD_WS_URL/XBOARD_WS_TOKEN not configured")
 	}
 	t := time.NewTicker(time.Duration(a.cfg.PollSeconds) * time.Second)
 	defer t.Stop()
@@ -271,6 +344,9 @@ func (a *Adapter) syncOnce() (retErr error) {
 	if err := a.api.get("user", &u); err != nil {
 		return err
 	}
+	if err := validateUserLimits(u.Users); err != nil {
+		return err
+	}
 	if a.cfg.NodeType == "hysteria" && c.Version != 2 {
 		return fmt.Errorf("Xboard node is type=hysteria but version=%d; set Hysteria version to 2 for Hysteria2", c.Version)
 	}
@@ -284,19 +360,39 @@ func (a *Adapter) syncOnce() (retErr error) {
 			return err
 		}
 		a.lastConfigHash = hash
-		a.mu.Lock()
-		a.config = c
-		a.users = u.Users
-		a.mu.Unlock()
 		log.Printf("sing-box config updated; users=%d", len(u.Users))
 	} else if !a.isSingBoxRunning() && !a.isManualStopped() {
 		if err := a.startSingBox(); err != nil {
 			return err
 		}
 	}
+	// User metadata can change without changing the generated inbound config.
+	// Update the user view before sending metadata-only device and speed policies;
+	// SyncDeviceLimits does not refresh the authoritative WebSocket IP snapshot.
+	a.mu.Lock()
+	a.config = c
+	a.users = append([]User(nil), u.Users...)
+	a.mu.Unlock()
+
+	if err := a.pushUserDeviceLimitsToCore(); err != nil {
+		log.Printf("sync Xboard user device limits to sing-box: %v", err)
+	}
+	if err := a.pushUserSpeedLimitsToCore(); err != nil {
+		log.Printf("sync Xboard user speed limits to sing-box: %v", err)
+	}
+
 	if a.lastPush.IsZero() || time.Since(a.lastPush) >= time.Duration(max(c.BaseConfig.PushInterval, 10))*time.Second {
 		if err := a.collectAndPush(); err != nil {
 			return err
+		}
+		// Keep the HTTP /alive path as a fallback while the WebSocket is
+		// disconnected. Xboard clears a node's device records on WS close;
+		// without this fallback other nodes would temporarily see an incomplete
+		// global device snapshot and could admit excess devices.
+		if !a.isWebSocketConnected() {
+			if err := a.collectAndPushAlive(); err != nil {
+				return err
+			}
 		}
 		a.lastPush = time.Now()
 	}
@@ -378,7 +474,11 @@ func (a *Adapter) buildConfig(c ConfigResponse, users []User) ([]byte, error) {
 			// Keep it aligned with the first Cedar user; per-user accounting uses users[].name.
 			in["password"] = users[0].UUID
 		} else {
-			return nil, errors.New("Cedar returned no users for Shadowsocks; cannot supply required password")
+			// sing-box requires a top-level Shadowsocks password even when no
+			// Xboard users remain. Derive an unpublished sentinel from the node
+			// secret so the empty-user state cannot retain the previous credential.
+			sentinel := sha256.Sum256([]byte(a.cfg.Token + ":" + a.cfg.NodeID + ":no-active-users"))
+			in["password"] = base64.StdEncoding.EncodeToString(sentinel[:])
 		}
 	}
 	if a.cfg.NodeType == "tuic" {
@@ -599,6 +699,10 @@ func (a *Adapter) installConfig(data []byte) error {
 	return a.startSingBox()
 }
 func (a *Adapter) startSingBox() error {
+	a.mu.Lock()
+	alreadyRunning := a.child != nil
+	a.mu.Unlock()
+	if alreadyRunning { return errors.New("managed sing-box is already running") }
 	cmd := exec.Command(a.cfg.SingBoxBin, "run", "-c", a.cfg.ConfigPath)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -607,14 +711,22 @@ func (a *Adapter) startSingBox() error {
 	}
 	a.mu.Lock()
 	a.child = cmd
+	a.childStartedAt = time.Now().UTC()
+	a.childLastError = ""
 	a.mu.Unlock()
 	go func() {
 		err := cmd.Wait()
+		exitText := "exited successfully"
 		if err != nil {
+			exitText = err.Error()
 			log.Printf("sing-box exited: %v", err)
 		}
 		a.mu.Lock()
-		if a.child == cmd { a.child = nil }
+		if a.child == cmd {
+			a.child = nil
+			a.childLastExit = exitText
+			if err != nil { a.childLastError = err.Error() } else { a.childLastError = "" }
+		}
 		a.mu.Unlock()
 	}()
 	time.Sleep(700 * time.Millisecond)
@@ -698,6 +810,254 @@ func (a *Adapter) collectAndPush() error {
 	a.mu.Unlock()
 	return err
 }
+// buildAlivePayload translates the core's UUID-keyed live IP snapshot into
+// Xboard's numeric-user-ID payload. Including an empty list for a known user
+// explicitly clears that user's devices on this node after their last session ends.
+func buildAlivePayload(users []User, stats []*v2rayapi.Stat) map[string][]string {
+	byUUID := make(map[string][]string, len(users))
+	for _, user := range users {
+		if user.UUID != "" && user.ID > 0 {
+			byUUID[user.UUID] = nil
+		}
+	}
+	for _, stat := range stats {
+		if stat == nil {
+			continue
+		}
+		parts := strings.SplitN(stat.Name, ">>>", 4)
+		if len(parts) != 4 || parts[0] != "online" || parts[2] != "ip" || parts[1] == "" || parts[3] == "" {
+			continue
+		}
+		if _, ok := byUUID[parts[1]]; !ok {
+			continue
+		}
+		byUUID[parts[1]] = append(byUUID[parts[1]], parts[3])
+	}
+	idByUUID := make(map[string]string, len(users))
+	for _, user := range users {
+		if user.UUID != "" && user.ID > 0 {
+			idByUUID[user.UUID] = strconv.FormatInt(user.ID, 10)
+		}
+	}
+	payload := make(map[string][]string, len(byUUID))
+	for uuid, ips := range byUUID {
+		unique := make(map[string]struct{}, len(ips))
+		for _, ip := range ips {
+			unique[ip] = struct{}{}
+		}
+		normalized := make([]string, 0, len(unique))
+		for ip := range unique {
+			normalized = append(normalized, ip)
+		}
+		sort.Strings(normalized)
+		payload[idByUUID[uuid]] = normalized
+	}
+	return payload
+}
+
+func (a *Adapter) collectOnlineDevicePayload(ctx context.Context) (map[string][]string, error) {
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil { return nil, err }
+	defer conn.Close()
+	queryCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	request := new(v2rayapi.QueryStatsRequest)
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(queryCtx, "/v2ray.core.app.stats.command.StatsService/QueryOnlineIPs", request, response); err != nil {
+		return nil, fmt.Errorf("query sing-box online IPs: %w", err)
+	}
+	a.mu.Lock()
+	users := append([]User(nil), a.users...)
+	a.mu.Unlock()
+	if len(users) == 0 { return map[string][]string{}, nil }
+	return buildAlivePayload(users, response.Stat), nil
+}
+
+func (a *Adapter) collectAndPushAlive() error {
+	payload, err := a.collectOnlineDevicePayload(context.Background())
+	if err != nil { return err }
+	if len(payload) == 0 { return nil }
+	if err := a.api.post("alive", payload); err != nil {
+		return fmt.Errorf("report online IPs to Xboard: %w", err)
+	}
+	return nil
+}
+
+func (a *Adapter) setWebSocketConnected(connected bool) {
+	a.mu.Lock()
+	wasConnected := a.websocketConnected
+	a.websocketConnected = connected
+	a.mu.Unlock()
+	if connected {
+		log.Printf("Xboard WebSocket authenticated; waiting for a fresh global device snapshot")
+		return
+	}
+	if wasConnected {
+		// Xboard may clear this node's device records when its WebSocket closes.
+		// Invalidate the cached global snapshot immediately so Core fails open
+		// instead of enforcing a now-incomplete cross-node device view.
+		if err := a.invalidateDeviceSnapshotInCore(); err != nil {
+			log.Printf("invalidate stale Xboard device snapshot in sing-box: %v", err)
+		}
+	}
+	log.Printf("Xboard WebSocket disconnected; HTTP alive fallback will maintain node device state")
+}
+
+func (a *Adapter) isWebSocketConnected() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.websocketConnected
+}
+
+func (a *Adapter) setDeviceSnapshot(snapshot map[string][]string) {
+	a.mu.Lock()
+	a.deviceSnapshot = snapshot
+	a.deviceSnapshotAt = time.Now()
+	a.deviceSnapshotReady = true
+	a.mu.Unlock()
+	if err := a.pushDeviceSnapshotToCore(); err != nil {
+		log.Printf("sync Xboard global device snapshot to sing-box: %v", err)
+	}
+}
+
+func buildDeviceStateRequest(users []User, snapshot map[string][]string) *v2rayapi.QueryStatsResponse {
+	request := new(v2rayapi.QueryStatsResponse)
+	for _, user := range users {
+		if user.UUID == "" || user.ID <= 0 {
+			continue
+		}
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "limit>>>" + user.UUID, Value: int64(user.DeviceLimit)})
+		ips := snapshot[strconv.FormatInt(user.ID, 10)]
+		if len(ips) == 0 {
+			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>", Value: 1})
+			continue
+		}
+		for _, ip := range ips {
+			request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "device>>>" + user.UUID + ">>>" + ip, Value: 1})
+		}
+	}
+	return request
+}
+
+const maxXboardSpeedLimitMbps int64 = 1<<32 - 1
+
+func validateUserLimits(users []User) error {
+	for _, user := range users {
+		if user.SpeedLimit < 0 || user.SpeedLimit > maxXboardSpeedLimitMbps {
+			return fmt.Errorf("user %q has invalid speed_limit %d Mbps", user.UUID, user.SpeedLimit)
+		}
+		if user.DeviceLimit < 0 {
+			return fmt.Errorf("user %q has negative device_limit %d", user.UUID, user.DeviceLimit)
+		}
+	}
+	return nil
+}
+
+func buildDeviceLimitsRequest(users []User) *v2rayapi.QueryStatsResponse {
+	request := new(v2rayapi.QueryStatsResponse)
+	for _, user := range users {
+		if user.UUID == "" {
+			continue
+		}
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "limit>>>" + user.UUID, Value: int64(user.DeviceLimit)})
+	}
+	return request
+}
+
+func (a *Adapter) pushUserDeviceLimitsToCore() error {
+	a.mu.Lock()
+	users := append([]User(nil), a.users...)
+	a.mu.Unlock()
+
+	request := buildDeviceLimitsRequest(users)
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/SyncDeviceLimits", request, response); err != nil {
+		return fmt.Errorf("sync Xboard device limits with sing-box Core: %w", err)
+	}
+	return nil
+}
+
+func buildUserSpeedLimitRequest(users []User) *v2rayapi.QueryStatsResponse {
+	request := new(v2rayapi.QueryStatsResponse)
+	for _, user := range users {
+		if user.UUID == "" {
+			continue
+		}
+		request.Stat = append(request.Stat, &v2rayapi.Stat{Name: "speed>>>" + user.UUID, Value: user.SpeedLimit})
+	}
+	return request
+}
+
+func (a *Adapter) pushUserSpeedLimitsToCore() error {
+	a.mu.Lock()
+	users := append([]User(nil), a.users...)
+	a.mu.Unlock()
+
+	request := buildUserSpeedLimitRequest(users)
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/SyncUserSpeedLimits", request, response); err != nil {
+		return fmt.Errorf("sync user speed limits with sing-box Core: %w", err)
+	}
+	return nil
+}
+
+func (a *Adapter) invalidateDeviceSnapshotInCore() error {
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/InvalidateDeviceState", &v2rayapi.QueryStatsResponse{}, response); err != nil {
+		return fmt.Errorf("invalidate device state in sing-box Core: %w", err)
+	}
+	return nil
+}
+
+func (a *Adapter) pushDeviceSnapshotToCore() error {
+	a.mu.Lock()
+	if !a.deviceSnapshotReady {
+		a.mu.Unlock()
+		return nil
+	}
+	users := append([]User(nil), a.users...)
+	snapshot := make(map[string][]string, len(a.deviceSnapshot))
+	for userID, ips := range a.deviceSnapshot {
+		snapshot[userID] = append([]string(nil), ips...)
+	}
+	a.mu.Unlock()
+
+	request := buildDeviceStateRequest(users, snapshot)
+	conn, err := grpc.NewClient(a.cfg.StatsAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	response := new(v2rayapi.QueryStatsResponse)
+	if err := conn.Invoke(ctx, "/v2ray.core.app.stats.command.StatsService/SyncDeviceState", request, response); err != nil {
+		return fmt.Errorf("sync device state with sing-box Core: %w", err)
+	}
+	return nil
+}
+
 func (a *Adapter) loadState() error {
 	b, e := os.ReadFile(a.cfg.StatePath)
 	if e != nil {

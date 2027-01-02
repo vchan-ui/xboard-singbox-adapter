@@ -42,7 +42,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.26.11"
           cache: true
 
       - name: Resolve and verify Go dependencies
@@ -67,13 +67,27 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          git clone --depth 1 --branch v1.12.0 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          git init /tmp/sing-box
+          git -C /tmp/sing-box remote add origin https://github.com/vchan-ui/sing-box.git
+          git -C /tmp/sing-box fetch --depth 1 origin 40183dd001a07a1556ecd4994e1c2c5b87f917de
+          git -C /tmp/sing-box checkout --detach FETCH_HEAD
           cd /tmp/sing-box
-          go build -tags with_v2ray_api -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
+          env -u GOOS -u GOARCH go test -tags with_v2ray_api,with_utls ./common/trafficcontrol ./experimental/v2rayapi
+          go build -tags with_v2ray_api,with_utls -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/${{ matrix.target }}/sing-box${{ matrix.suffix }}" ./cmd/sing-box
 
-      - name: Validate Linux installer shell syntax
+      - name: Validate generated standalone configs with pinned sing-box
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          SINGBOX_BIN: ${{ github.workspace }}/dist/${{ matrix.target }}/sing-box
+        run: go test -run 'TestStandalone(GeneratedConfigsPassPinnedSingBoxCheck|ValidationEndpointUsesPinnedCoreWithoutApplying|CorePolicyRPCIntegration|CoreClientTrafficPolicies|CoreConfigLifecycle|ConfigAPIEndToEnd|CoreAutomaticRecovery)$' -v .
+
+      - name: Validate Linux deployment scripts
         if: matrix.goos == 'linux'
-        run: bash -n install-linux.sh
+        run: |
+          bash -n install-linux.sh
+          bash -n deploy/configure-webui.sh
+          bash -n deploy/test-configure-webui.sh
+          sudo bash deploy/test-configure-webui.sh
 
       - name: Add configuration examples and package
         run: |
@@ -81,10 +95,15 @@ jobs:
           mkdir -p dist/${{ matrix.target }}/docs
           cp docs/INSTALL.md docs/TESTING.md dist/${{ matrix.target }}/docs/
           if [ "${{ matrix.goos }}" = "windows" ]; then cp install-windows.ps1 dist/${{ matrix.target }}/; fi
-          if [ "${{ matrix.goos }}" = "linux" ]; then cp install-linux.sh dist/${{ matrix.target }}/; chmod +x dist/${{ matrix.target }}/install-linux.sh; fi
+          if [ "${{ matrix.goos }}" = "linux" ]; then
+            cp install-linux.sh dist/${{ matrix.target }}/
+            mkdir -p dist/${{ matrix.target }}/deploy
+            cp deploy/configure-webui.sh dist/${{ matrix.target }}/deploy/
+            chmod +x dist/${{ matrix.target }}/install-linux.sh dist/${{ matrix.target }}/deploy/configure-webui.sh
+          fi
           if [ "${{ matrix.archive }}" = "tar.gz" ]; then
             tar -czf dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz -C dist/${{ matrix.target }} .
-            python3 -c 'import tarfile,sys; names=tarfile.open(sys.argv[1]).getnames(); required=["xboard-adapter","sing-box",".env.example","docs/INSTALL.md","docs/TESTING.md","install-linux.sh"]; missing=[x for x in required if not any(n == x or n.endswith("/"+x) for n in names)]; assert not missing, f"archive missing: {missing}"' "dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz"
+            python3 -c 'import tarfile,sys; names=tarfile.open(sys.argv[1]).getnames(); required=["xboard-adapter","sing-box",".env.example","docs/INSTALL.md","docs/TESTING.md","install-linux.sh","deploy/configure-webui.sh"]; missing=[x for x in required if not any(n == x or n.endswith("/"+x) for n in names)]; assert not missing, f"archive missing: {missing}"' "dist/xboard-singbox-adapter-${{ matrix.target }}.tar.gz"
           else
             cd dist/${{ matrix.target }}
             zip -q -r "../xboard-singbox-adapter-${{ matrix.target }}.zip" .
@@ -118,10 +137,115 @@ jobs:
           }
           Write-Host "install-windows.ps1 syntax OK"
 
+
+  docker-compose-smoke:
+    name: Docker Compose build and runtime smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout adapter
+        uses: actions/checkout@v4
+
+      - name: Validate embedded management UI JavaScript
+        run: |
+          python3 -c 'from pathlib import Path; h=Path("web/index.html").read_text(encoding="utf-8"); assert "<script>" in h and "</script>" in h; Path("/tmp/xboard-adapter-ui.js").write_text(h.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")'
+          node --check /tmp/xboard-adapter-ui.js
+          node --test web/ui.test.mjs
+
+      - name: Verify Docker Compose configuration and Core pin
+        run: |
+          set -euo pipefail
+          mkdir -p state certs sing-box
+          sudo chown -R 10001:10001 state certs sing-box
+          sudo chmod 700 state certs sing-box
+          cat > .env <<'ENV'
+          XBOARD_BASE_URL=http://127.0.0.1:9
+          XBOARD_SERVER_TOKEN=ci-secret-token
+          XBOARD_NODE_ID=1
+          XBOARD_NODE_TYPE=vless
+          SINGBOX_BIN=/usr/local/bin/sing-box
+          SINGBOX_CONFIG_PATH=/etc/sing-box/config.json
+          SINGBOX_STATS_ADDR=127.0.0.1:10085
+          STATE_PATH=/var/lib/xboard-adapter/state.json
+          POLL_SECONDS=10
+          WEB_ADDR=127.0.0.1:19090
+          TLS_CERT_FILE=/etc/xboard/certs/fullchain.pem
+          TLS_KEY_FILE=/etc/xboard/certs/privkey.pem
+          ENV
+          chmod 600 .env
+          docker compose config --quiet
+          grep -q 'SINGBOX_COMMIT: 40183dd001a07a1556ecd4994e1c2c5b87f917de' docker-compose.yml
+          grep -q 'ARG SINGBOX_COMMIT=40183dd001a07a1556ecd4994e1c2c5b87f917de' Dockerfile
+
+      - name: Build Docker Compose image
+        run: docker compose build --pull --progress plain
+
+      - name: Start container and verify Web UI
+        run: |
+          set -euo pipefail
+          docker compose up -d
+          cleanup() { docker compose logs --no-color || true; docker compose down -v || true; }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:19090/api/status -o /tmp/adapter-status.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
+          python3 - <<'PY'
+          import json
+          with open("/tmp/adapter-status.json", encoding="utf-8") as f:
+              status = json.load(f)
+          assert status["node_id"] == "1", status
+          assert status["node_type"] == "vless", status
+          assert "web_addr" not in status, status
+          assert status["stats_addr"] == "127.0.0.1:10085", status
+          PY
+          docker compose exec -T xboard-singbox-adapter sh -ec '
+            test -w /var/lib/xboard-adapter
+            test -w /etc/sing-box
+            test -r /etc/xboard/certs
+            touch /var/lib/xboard-adapter/.ci-write-test
+            touch /etc/sing-box/.ci-write-test
+            rm /var/lib/xboard-adapter/.ci-write-test /etc/sing-box/.ci-write-test
+            test ! -w /etc/xboard/certs
+          '
+          ! docker compose logs --no-color | grep -F 'ci-secret-token'
+
+          # Recreate the container and prove bind-mounted data and .env survive.
+          docker compose exec -T xboard-singbox-adapter sh -ec '
+            touch /var/lib/xboard-adapter/.ci-state-persist
+            touch /etc/sing-box/.ci-config-persist
+          '
+          sudo touch certs/.ci-cert-persist
+          sudo chown 10001:10001 certs/.ci-cert-persist
+          sudo chmod 600 certs/.ci-cert-persist
+          env_hash="$(sha256sum .env | cut -d" " -f1)"
+          docker compose down
+          docker compose up -d
+          ready=0
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:19090/api/status -o /tmp/adapter-status-after-recreate.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
+          test "$(sha256sum .env | cut -d" " -f1)" = "$env_hash"
+          docker compose exec -T xboard-singbox-adapter sh -ec '
+            test -f /var/lib/xboard-adapter/.ci-state-persist
+            test -f /etc/sing-box/.ci-config-persist
+            test -r /etc/xboard/certs/.ci-cert-persist
+          '
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, validate-windows-installer]
+    needs: [build, validate-windows-installer, docker-compose-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
